@@ -16,6 +16,7 @@
 - `aiv_make_free_report.py`: 無償診断レポート（FMT v2.24 の pptx）を作る。`--formal-root` と `--ids` のみの正式版は `データ/private/06-STEP4作業/出力/無償レポート/<測定期>/PowerPoint/{自治体}_無償診断レポート.pptx` へ（既定の測定期は `2026年9月測定`、`--measurement` で変更。同名があると上書きせず停止、`--overwrite` で上書き）。試作・一括・検証は `旧版・試作/` へ。測定日の欄が長い日付でも枠に収まるよう、境界の図形を右へ動かす処理（`widen_cond_date`）を含む。
 - `aiv_resource_reorder_v1.py`: 1 自治体専用の観光資源の並べ替え・改名・別名の追加（op=SLOT／RENAME／ALIAS／NEWASSET／ADDRNOTE／RELFIX／CLEAR）を stage に作る。RELFIX は関係を SELF_RESOURCE に訂正（REGIONAL_CONTEXT に加え、2026-11-27 から BROAD_AREA も対象。山・川・渓谷の D-090）、CLEAR は枠を空にする（2026-11-20 追加。埋まっている枠は全て指定、空の枠は省略可）。試験は tests/unit/test_resource_reorder.py。承認番号・audit_ref が空なら停止。基準データは読み取りのみで、前後の SHA を照合する。拡張版（CLEAR・RELFIX）の独立レビューは未実施。
 - `aiv_free_report_pipeline.py`（2026-11-20 追加）: 追記型の自治体について、候補抽出から切替・レポート生成までを段階ごとにまとめて実行する（既存ツールを順に呼ぶだけで、変更しない）。`prepare --run-name 名前 --muni 自治体名:都道府県`（候補抽出）→ 台帳・追記指定・測定固有名詞を `追記指定/{名前}_レビュー台帳.csv` などに用意 → `stage --run 実行ID`（baseline・台帳チェック・追記 stage を 2 回・差分要約）→ `approve1 --run 実行ID`（Gate 解除・リリース構築・検証・予行）→ `approve2 --run 実行ID`（切替・レポート生成・自動検査）。承認番号は実行ID フォルダの `承認番号.csv`（municipality_id, ref1, ref_gate, ref_switch）に、社長が指定した値を書く（スクリプトは採番しない）。要約は `データ/private/一時保存/一括_{実行ID}/要約_{段階}.md`。本番を変えるのは approve2 の切替だけ。停止条件・設計は `文書/設計/無償レポート一括作成スクリプト設計案.md`。入れ替え・関係の訂正・枠を空にする自治体は、第 2 版（2026-11-20）で対応。追記指定の代わりに `追記指定/{名前}_並べ替え指定.csv`（または `stage --reorder-spec`）を置く（1 回の実行に追記か入れ替えのどちらか一方、入れ替えは 1 自治体）。試験は `tests/unit/test_free_report_pipeline.py`（既存ツールをスタブに差し替え。実データでの通し試験は未実施）。
+- `aiv_free_report_start.py`（2026-11-30 追加、判断ログ D-097）: 自治体ごとに繰り返す準備と点検を 1 コマンドにする補助（既存ツールは変更しない）。`start --run-name 名前 --muni 自治体名:都道府県`（正式ルートの解決・候補抽出 → 抽出結果と現行の入力ファイルを浅いフォルダ `一時保存/一括_{実行ID}/` にコピー。Claude が深い階層でも読める）、`refs --run 実行ID --muni-id MUNI_xxxxxx --date YYYYMMDD`（承認番号.csv を作る。確認①=基本・Gate 解除=-2・切替=-3、Gate 解除なしは切替=-2。追記指定と run フォルダの両方に同じ内容で書き、承認台帳に同じ番号があれば止まる）、`check --run 実行ID --ledger 台帳.csv`（stage の前の点検。判定語は aiv_gate_ledger_check.py の正本と同じ、必須列、承認番号の形式と Gate 解除の列、追記指定と run フォルダの承認番号の一致）、`share --run 実行ID`（stage 以降の差分 expected_diff.csv などを浅いフォルダにコピー）。標準の順序（D-099）: start → 台帳案 → **観光資源の事前確認（選んだ 3 資源と、それ以外の候補の両方を独立監査）** → 台帳へ反映 → refs → check → stage → approve1 → approve2。試験は `tests/unit/test_free_report_start.py`（9 件。独立レビューは未実施）。
 - 追記 → Gate → リリース → 切替の流れ: `aiv_resource_append_v2.py` → `aiv_gate_ledger_check.py` → `aiv_gate_release_stage.py` → `aiv_release_build.py` → `aiv_release_switch_v2.py`（validate／switch／rollback）。`aiv_gate_version_stage.py` は旧版（版名を直書き）で、現在は使わない。
 
 ## 更新履歴（新しい順）
@@ -23,6 +24,8 @@
 | 日付 | 変更 |
 |---|---|
 | 2026-11-27 | 独立レビューの指摘を aiv_resource_append_v2.py に反映（CSV 読込で "NA" 等を欠損扱いしない／自由記述の `|`・制御文字を不採用／diff に旧 updated_at を記録／docstring に extend の対象・`;` 正規化・BROAD_AREA の扱い（append は訂正しない、reorder の RELFIX は受ける）を明記）。試験 4 件追加（29 件合格） |
+| 2026-11-30 | 標準の順序に「観光資源の事前確認」を追加（D-099。start の案内表示も更新） |
+| 2026-11-30 | aiv_free_report_start.py を追加（沼津市で起きた誤りの再発防止。D-097）。試験 9 件 |
 | 2026-11-27 | aiv_resource_reorder_v1.py の RELFIX を BROAD_AREA にも対応（D-090）。試験 2 件追加（21 件合格）。京都府南部 5 自治体の切替を一括作成スクリプトで実施（D-091） |
 | 2026-11-20 | aiv_free_report_pipeline.py 第 2 版: 入れ替え指定（aiv_resource_reorder_v1.py）に対応 |
 | 2026-11-20 | aiv_resource_reorder_v1.py に CLEAR・RELFIX を追加し、NA の保持・`|` 拒否・版/時刻の検査などを修正。tests/unit/test_resource_reorder.py を追加 |
