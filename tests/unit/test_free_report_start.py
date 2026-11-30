@@ -72,7 +72,7 @@ def make_repo(tmp_path, with_stale=False):
         w = csv.DictWriter(f, fieldnames=list(GATE[0])); w.writeheader(); w.writerows(GATE)
     for n in ("master", "selector", "alias", "relation"):
         (root / f"{n}.csv").write_text(n, encoding="utf-8")
-    state = {"run_name": "t", "extract_dirs": {"沼津市": str(ex)},
+    state = {"run_name": "t", "versions": {"selector": "1.5.65", "gate": "1.1.23"}, "extract_dirs": {"沼津市": str(ex)},
              "files": {k: str(root / f"{k}.csv") for k in ("master", "selector", "alias", "relation")} | {"gate": str(gate)}}
     (rd / "state.json").write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
     (root / "データ/private/06-STEP4作業/資源確認/追記指定").mkdir(parents=True)
@@ -111,9 +111,11 @@ def test_check_detects_mismatch_between_spec_and_run_copy(tmp_path, capsys):
     assert "一致しません" in capsys.readouterr().out
 
 
-def test_share_copies_extract_and_current_inputs_flat_and_is_idempotent(tmp_path):
+def test_inputs_copies_current_files_to_flat_folder_and_is_idempotent(tmp_path):
     root, run = make_repo(tmp_path)
-    sd, n = st.do_share(root, run)
-    assert n == 6 and (sd / "抽出_沼津市" / "01.csv").exists() and (sd / "入力現行" / "master.csv").exists()
-    assert len(sd.relative_to(root).parts) <= 4          # 浅い（取り込みの深さ制限に収まる）
-    assert st.do_share(root, run)[1] == 0
+    d, n = st.do_inputs(root, run)
+    assert n == 5 and (d / "master.csv").exists() and (d / "gate.csv").exists()
+    assert d.parent == root / "データ/private/06-STEP4作業/資源確認"          # 一時保存は使わない
+    assert "一時保存" not in str(d)
+    assert len(d.relative_to(root).parts) <= 5                              # 浅い（取り込みの深さ制限に収まる）
+    assert st.do_inputs(root, run)[1] == 0

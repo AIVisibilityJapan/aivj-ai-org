@@ -3,8 +3,8 @@
 
 既存ツールを順に呼ぶだけで、既存ツールは変更しない。枠の入れ替え・関係の訂正・枠を空にする自治体（笠置町など）は、追記指定の代わりに
 入れ替え指定（aiv_resource_reorder_v1.py。op=SLOT/RENAME/ALIAS/NEWASSET/ADDRNOTE/RELFIX/CLEAR）を置く（1 回の実行に追記か入れ替えのどちらか一方。1 自治体専用）。本番（正式データ）を変えるのは approve2 の切替だけ。
-承認番号は社長が指定した値をそのまま使う（採番しない）。結果の要約は、浅いフォルダ
-`データ/private/一時保存/一括_{実行ID}/要約_{段階}.md` に書く。
+承認番号は社長が指定した値をそのまま使う（採番しない）。結果の要約は、実行 ID フォルダ
+`データ/private/06-STEP4作業/資源確認/一括/{実行ID}/要約_{段階}.md` に書く（D-106: 一時保存は使わない）。
 
   py scripts\\aiv_free_report_pipeline.py prepare  --run-name 名前 --muni 自治体名:都道府県 [--muni …]
   py scripts\\aiv_free_report_pipeline.py stage    --run 実行ID [--ledger … --candidates … --append-spec … | --reorder-spec … --measured …]
@@ -22,7 +22,6 @@ JST = datetime.timezone(datetime.timedelta(hours=9))
 REF_RE = re.compile(r"^2026第\d+回\dQ-\d{6}-\d{8}(-\d+)?$")
 FORMAL_REL = Path("データ/private/05-測定データ/AIV_FORMAL_ROOT_20261114/AI Visibility")
 WORK_REL = Path("データ/private/06-STEP4作業/資源確認")
-SHARE_REL = Path("データ/private/一時保存")
 
 
 class Stop(Exception):
@@ -83,14 +82,14 @@ class Ctx:
         self.fr = Path(args.formal_root) if args.formal_root else self.root / FORMAL_REL
         self.wk = self.root / WORK_REL
         self.runs = self.wk / "一括"
-        self.share = self.root / SHARE_REL
         self.args = args
 
     def run_dir(self, run_id):
         return self.runs / run_id
 
     def share_dir(self, run_id):
-        return self.share / f"一括_{run_id}"
+        """要約の置き場。実行 ID フォルダそのもの（一時保存は使わない。D-106）。"""
+        return self.run_dir(run_id)
 
     def sh(self, name, args, logdir: Path, check_codes=(0,)):
         """既存スクリプトを実行し、ログを残す。戻り値: (終了コード, 標準出力)"""
@@ -354,13 +353,13 @@ def cmd_approve1(ctx, a):
     print(f"完了。要約: {p}")
 
 
-def inspect_reports(ctx, st, names, expected_assets, dest: Path):
+def inspect_reports(ctx, st, names, expected_assets, paths: dict):
     from pptx import Presentation
     res = []
     for n in names:
         row = {"name": n, "problems": []}
-        pp = dest / "PowerPoint" / f"{n}_無償診断レポート.pptx"; pdf = dest / "PDF" / f"{n}_無償診断レポート.pdf"
-        if not pp.exists():
+        pp, pdf = paths.get(n, (None, None))
+        if pp is None or not pp.exists():
             row["problems"].append("pptx なし")
         else:
             pr = Presentation(str(pp)); cp = pr.core_properties
@@ -375,7 +374,7 @@ def inspect_reports(ctx, st, names, expected_assets, dest: Path):
             if exp is not None:
                 for a_ in exp:
                     if a_ not in text: row["problems"].append(f"枠の資源名が本文にない: {a_}")
-        if not pdf.exists():
+        if pdf is None or not pdf.exists():
             row["problems"].append("PDF なし")
         else:
             b = pdf.read_bytes()
@@ -411,25 +410,21 @@ def cmd_approve2(ctx, a):
     names = [r["municipality"] for r in reports]
     probs = [f"{r['municipality']}: 警告 {r['warn']}" for r in reports if r.get("warn")] + \
             [f"{r['municipality']}: PDF {r.get('pdf_result')}" for r in reports if r.get("pdf_result") != "OK"]
-    # 検査用コピー（浅いフォルダ）と自動検査
-    dest = ctx.share_dir(run_id); (dest / "PowerPoint").mkdir(parents=True, exist_ok=True); (dest / "PDF").mkdir(exist_ok=True)
-    for r in reports:
-        for kind, key in (("PowerPoint", "out"), ("PDF", "pdf")):
-            src = Path(r[key]); tgt = dest / kind / src.name
-            if src.exists() and not tgt.exists():
-                shutil.copy2(src, tgt)
+    # 自動検査（正式な保存先のファイルをそのまま読む。コピーは作らない）
+    paths = {r["municipality"]: (Path(r["out"]), Path(r["pdf"]) if r.get("pdf") else None) for r in reports}
+    dest = Path(reports[0]["out"]).parent.parent if reports else None
     expected = {}
     for r in reports:
         expected[r["municipality"]] = [x for x in r["values"]["assets"] if x != "―"]
     try:
-        insp = inspect_reports(ctx, st, names, expected, dest)
+        insp = inspect_reports(ctx, st, names, expected, paths)
     except ImportError:
         insp = []; probs.append("python-pptx がなく自動検査を省略")
     for row in insp:
         probs += [f"{row['name']}: {x}" for x in row["problems"]]
     st["phase"] = "approve2_done"; save_state(ctx, run_id, st)
     lines = [f"- 切替: 完了（バックアップ {sj.get('backup')}）。戻すとき: `py scripts\\aiv_release_switch_v2.py rollback --formal-root \"{ctx.fr}\" --backup \"{sj.get('backup')}\"`",
-             f"- 版: {st['new_versions']}", f"- レポート {len(reports)} 件（PowerPoint と PDF。保存先 `出力/無償レポート/2026年9月測定/`。確認用コピー: {dest}）", "", "| 自治体 | 枠 | 順位 | 出現率 | ランキング |", "|---|---|---|---|---|"]
+             f"- 版: {st['new_versions']}", f"- レポート {len(reports)} 件（PowerPoint と PDF。保存先 `{dest}`）", "", "| 自治体 | 枠 | 順位 | 出現率 | ランキング |", "|---|---|---|---|---|"]
     for r in reports:
         v = r["values"]
         lines.append(f"| {r['municipality']} | {'／'.join(v['assets'])} | {v['rank']} | {'／'.join(v['rate'])} | {'／'.join(v['grades'])} |")

@@ -3,15 +3,15 @@
 設計の背景: 判断ログ D-097（沼津市で起きた誤りの再発防止）。既存ツール（aiv_free_report_pipeline.py など）は変更しない。
 
   py scripts\\aiv_free_report_start.py start --run-name 静岡県沼津市 --muni 沼津市:静岡県 [--muni …]
-      正式ルートの解決・候補抽出（pipeline prepare を呼ぶ）→ 結果を浅いフォルダ
-      `データ/private/一時保存/一括_{実行ID}/` にコピー（抽出 00〜08・現行の入力ファイル）。Claude はそこから読める。
+      正式ルートの解決・候補抽出（pipeline prepare を呼ぶ）→ 現行の入力ファイルを、既存の形式の浅いフォルダ
+      `資源確認/入力_現行{selector版}_Gate{Gate版}/` にコピー（Claude が深い正式ルートを読めないため）。一時保存は使わない（D-106）。
   py scripts\\aiv_free_report_start.py refs --run 実行ID --muni-id MUNI_222038 [--muni-id …] --date 20261130
       承認番号.csv を作る（確認①=基本、Gate 解除=-2、切替=-3。Gate 解除が無い自治体は切替=-2）。
       追記指定フォルダと run フォルダの両方に、同じ内容で書く。承認台帳に同じ番号があれば止まる。
   py scripts\\aiv_free_report_start.py check --run 実行ID --ledger 台帳.csv
       stage の前の点検（台帳の判定語・必須列・承認番号の形式と Gate 解除の列・run フォルダとの一致）。
-  py scripts\\aiv_free_report_start.py share --run 実行ID
-      stage 以降に増えた確認用ファイル（差分 expected_diff.csv など）も浅いフォルダにコピーする。
+  py scripts\\aiv_free_report_start.py inputs --run 実行ID
+      現行の入力ファイルのコピーだけをやり直す（既にあれば何もしない）。
 
 ファイルは Python で UTF-8（BOM 付き）に書く（PowerShell の .NET 相対パス問題を避ける）。削除・上書きはしない（承認番号.csv は同一内容のときだけ置き換え可）。
 """
@@ -147,10 +147,6 @@ def copy_new(src: Path, dst: Path):
     shutil.copy2(src, dst); return True
 
 
-def share_dir(root: Path, run_id: str) -> Path:
-    return root / "データ/private/一時保存" / f"一括_{run_id}"
-
-
 def run_dir(root: Path, run_id: str) -> Path:
     return root / "データ/private/06-STEP4作業/資源確認/一括" / run_id
 
@@ -162,24 +158,21 @@ def load_state(root, run_id):
     return json.loads(p.read_text(encoding="utf-8"))
 
 
-def do_share(root: Path, run_id: str):
+def inputs_dir(root: Path, st) -> Path:
+    v = st.get("versions", {})
+    f = lambda x: str(x).replace(".", "_")
+    return root / "データ/private/06-STEP4作業/資源確認" / f"入力_現行{f(v.get('selector', ''))}_Gate{f(v.get('gate', ''))}"
+
+
+def do_inputs(root: Path, run_id: str):
+    """現行の入力ファイル（深い正式ルート内）を、既存の形式の浅いフォルダに写す。既にあるファイルは触らない。"""
     st = load_state(root, run_id)
-    sd = share_dir(root, run_id); n = 0
-    for name, d in st.get("extract_dirs", {}).items():
-        for f in sorted(Path(d).glob("*")):
-            if f.is_file():
-                n += copy_new(f, sd / f"抽出_{name}" / f.name)
+    d = inputs_dir(root, st); n = 0
     for k in CURRENT_KEYS:
         p = st.get("files", {}).get(k)
         if p and Path(p).exists():
-            n += copy_new(Path(p), sd / "入力現行" / Path(p).name)
-    for sub in sorted(run_dir(root, run_id).glob("*")):
-        if sub.is_dir():
-            for nm in ("expected_diff.csv", "summary.json", "diff_summary.md"):
-                f = sub / nm
-                if f.exists():
-                    n += copy_new(f, sd / "差分" / sub.name / nm)
-    return sd, n
+            n += copy_new(Path(p), d / Path(p).name)
+    return d, n
 
 
 def cmd_start(root, a):
@@ -195,8 +188,9 @@ def cmd_start(root, a):
     if p.returncode != 0:
         raise Stop("prepare が失敗しました（上の表示を Claude に貼ってください）")
     run_id = f"{datetime.datetime.now(JST):%Y%m%d}_{a.run_name}"
-    sd, n = do_share(root, run_id)
-    print(f"\n確認用コピー（Claude が読む浅いフォルダ）: {sd}（新規 {n} ファイル）")
+    d, n = do_inputs(root, run_id)
+    print(f"\n現行の入力ファイルのコピー: {d}（新規 {n} ファイル）")
+    print(f"抽出結果は {root / 'データ/private/06-STEP4作業/資源確認/出力'} の 候補抽出_… にあります（Claude はそのまま読めます）。")
     print(f"次: Claude に「{run_id} の抽出を読んで台帳を作って」と伝える。")
     print("手順（D-099）: 台帳案ができたら、stage の前に、選んだ 3 資源とそれ以外の候補の両方を独立監査（実在・所在・番地・根拠）で事前確認し、結果を台帳に反映する。")
 
@@ -247,9 +241,9 @@ def cmd_check(root, a):
     print("OK: 台帳の判定語・承認番号・run フォルダとの一致を確認しました。stage に進めます。")
 
 
-def cmd_share(root, a):
-    sd, n = do_share(root, a.run)
-    print(f"確認用コピー: {sd}（新規 {n} ファイル）")
+def cmd_inputs(root, a):
+    d, n = do_inputs(root, a.run)
+    print(f"現行の入力ファイルのコピー: {d}（新規 {n} ファイル）")
 
 
 def main(argv=None):
@@ -259,14 +253,14 @@ def main(argv=None):
     p = sub.add_parser("start"); p.add_argument("--run-name", required=True); p.add_argument("--muni", action="append", required=True)
     p = sub.add_parser("refs"); p.add_argument("--run", required=True); p.add_argument("--muni-id", action="append", required=True); p.add_argument("--date", required=True)
     p = sub.add_parser("check"); p.add_argument("--run", required=True); p.add_argument("--ledger", required=True)
-    sub.add_parser("share").add_argument("--run", required=True)
+    sub.add_parser("inputs").add_argument("--run", required=True)
     a = ap.parse_args(argv)
     for s in (sys.stdout, sys.stderr):
         try: s.reconfigure(encoding="utf-8")
         except Exception: pass
     root = root_of(a)
     try:
-        {"start": cmd_start, "refs": cmd_refs, "check": cmd_check, "share": cmd_share}[a.cmd](root, a)
+        {"start": cmd_start, "refs": cmd_refs, "check": cmd_check, "inputs": cmd_inputs}[a.cmd](root, a)
     except Stop as e:
         print("STOP:", e, file=sys.stderr); return 3
     return 0

@@ -105,14 +105,14 @@ def test_prepare_then_stage_ok(tmp_path):
     assert run(root, fr, "stage", "--run", rid) == 0
     st = json.loads((root / f"データ/private/06-STEP4作業/資源確認/一括/{rid}/state.json").read_text(encoding="utf-8"))
     assert st["phase"] == "stage_done" and st["gate_targets"] == ["MUNI_100001"] and st["append_version"] == "1.5.57"
-    summ = (root / f"データ/private/一時保存/一括_{rid}/要約_stage.md").read_text(encoding="utf-8")
+    summ = (root / f"データ/private/06-STEP4作業/資源確認/一括/{rid}/要約_stage.md").read_text(encoding="utf-8")
     assert "Gate がすでに通過" in summ and "資源" in summ
 
 
 def test_stage_stops_on_pending_ledger(tmp_path):
     root, fr, rid = prepared(tmp_path, ledger_judgment="保留")
     assert run(root, fr, "stage", "--run", rid) == 3
-    assert "保留" in (root / f"データ/private/一時保存/一括_{rid}/要約_stage.md").read_text(encoding="utf-8")
+    assert "保留" in (root / f"データ/private/06-STEP4作業/資源確認/一括/{rid}/要約_stage.md").read_text(encoding="utf-8")
 
 
 def test_stage_stops_when_version_changed(tmp_path):
@@ -155,7 +155,7 @@ def test_approve1_requires_valid_refs(tmp_path):
     d = root / f"データ/private/06-STEP4作業/資源確認/一括/{rid}"
     (d / "承認番号.csv").write_text("municipality_id,ref1,ref_gate,ref_switch\nMUNI_100001,bad,bad,\n", encoding="utf-8-sig")
     assert run(root, fr, "approve1", "--run", rid) == 3
-    summ = (root / f"データ/private/一時保存/一括_{rid}/要約_approve1.md").read_text(encoding="utf-8")
+    summ = (root / f"データ/private/06-STEP4作業/資源確認/一括/{rid}/要約_approve1.md").read_text(encoding="utf-8")
     assert "形式が違います" in summ
 
 
@@ -238,7 +238,7 @@ def test_approve1_ok_and_does_not_switch(tmp_path, monkeypatch):
     root, fr, rid, d = to_approve1(tmp_path, monkeypatch)
     assert run(root, fr, "approve1", "--run", rid) == 0
     assert not (tmp_path / "switch.log").exists()      # 本番の切替は呼ばれない
-    summ = (root / f"データ/private/一時保存/一括_{rid}/要約_approve1.md").read_text(encoding="utf-8")
+    summ = (root / f"データ/private/06-STEP4作業/資源確認/一括/{rid}/要約_approve1.md").read_text(encoding="utf-8")
     assert "1.5.57" in summ and "資源A" in summ
 
 
@@ -246,7 +246,7 @@ def test_approve1_ref_mismatch_with_spec(tmp_path, monkeypatch):
     root, fr, rid, d = to_approve1(tmp_path, monkeypatch)
     (d / "承認番号.csv").write_text("municipality_id,ref1,ref_gate,ref_switch\nMUNI_100001,2026第1回3Q-100001-20261121,2026第1回3Q-100001-20261121-2,\n", encoding="utf-8-sig")
     assert run(root, fr, "approve1", "--run", rid) == 3
-    assert "ref1 が違います" in (root / f"データ/private/一時保存/一括_{rid}/要約_approve1.md").read_text(encoding="utf-8")
+    assert "ref1 が違います" in (root / f"データ/private/06-STEP4作業/資源確認/一括/{rid}/要約_approve1.md").read_text(encoding="utf-8")
 
 
 def test_approve2_requires_ref_switch_and_switches_once(tmp_path, monkeypatch):
@@ -259,7 +259,7 @@ def test_approve2_requires_ref_switch_and_switches_once(tmp_path, monkeypatch):
     (d / "承認番号.csv").write_text(f"municipality_id,ref1,ref_gate,ref_switch\nMUNI_100001,{ok},{ok}-2,{ok}-3\n", encoding="utf-8-sig")
     assert run(root, fr, "approve2", "--run", rid) == 0
     assert (tmp_path / "switch.log").read_text(encoding="utf-8") == f"{ok}-3"
-    summ = (root / f"データ/private/一時保存/一括_{rid}/要約_approve2.md").read_text(encoding="utf-8")
+    summ = (root / f"データ/private/06-STEP4作業/資源確認/一括/{rid}/要約_approve2.md").read_text(encoding="utf-8")
     assert "問題なし" in summ and "BK" in summ
 
 
@@ -298,20 +298,20 @@ def test_reorder_stage_ok_uses_reorder_tool_without_strict(tmp_path, monkeypatch
     assert "--strict" not in args and "--baseline-root" in args
     st = json.loads((root / f"データ/private/06-STEP4作業/資源確認/一括/{rid}/state.json").read_text(encoding="utf-8"))
     assert st["stage_kind"] == "reorder" and st["spec_munis"] == ["MUNI_100001"] and st["append_stage"]
-    summ = (root / f"データ/private/一時保存/一括_{rid}/要約_stage.md").read_text(encoding="utf-8")
+    summ = (root / f"データ/private/06-STEP4作業/資源確認/一括/{rid}/要約_stage.md").read_text(encoding="utf-8")
     assert "入れ替える自治体" in summ and "display_slot=2→（空）" in summ
 
 
 def test_reorder_and_append_both_present_stops(tmp_path, monkeypatch):
     root, fr, rid = reorder_env(tmp_path, monkeypatch, with_append=True)
     assert run(root, fr, "stage", "--run", rid) == 3
-    assert "どちらか一方" in (root / f"データ/private/一時保存/一括_{rid}/要約_stage.md").read_text(encoding="utf-8")
+    assert "どちらか一方" in (root / f"データ/private/06-STEP4作業/資源確認/一括/{rid}/要約_stage.md").read_text(encoding="utf-8")
 
 
 def test_reorder_two_municipalities_stops(tmp_path, monkeypatch):
     root, fr, rid = reorder_env(tmp_path, monkeypatch, two_munis=True)
     assert run(root, fr, "stage", "--run", rid) == 3
-    assert "1 自治体専用" in (root / f"データ/private/一時保存/一括_{rid}/要約_stage.md").read_text(encoding="utf-8")
+    assert "1 自治体専用" in (root / f"データ/private/06-STEP4作業/資源確認/一括/{rid}/要約_stage.md").read_text(encoding="utf-8")
 
 
 def test_reorder_flow_through_approve2(tmp_path, monkeypatch):
