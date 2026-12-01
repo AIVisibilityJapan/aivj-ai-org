@@ -16,8 +16,8 @@
 各ディレクトリは最新の日時のものを使う。
 """
 from __future__ import annotations
-import argparse, copy, csv, glob, json, math, sys
-from datetime import date
+import argparse, copy, csv, glob, json, math, shutil, sys
+from datetime import date, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -300,6 +300,20 @@ def export_pdf(pptx: Path, pdf: Path) -> str:
     return "OK"
 
 
+def archive_old(path: Path, old_dir: Path, now: datetime | None = None) -> Path:
+    """同名の正式版がすでにあるとき、確認なしで 旧版 フォルダへ移す（更新しても旧版は必ず残る）。
+    旧版の名前は「<元の名前>_更新前_YYYYMMDD-HHMMSS<拡張子>」。同じ名前があれば連番を付け、旧版を上書きしない。"""
+    now = now or datetime.now()
+    old_dir.mkdir(parents=True, exist_ok=True)
+    dest = old_dir / f"{path.stem}_更新前_{now:%Y%m%d-%H%M%S}{path.suffix}"
+    n = 2
+    while dest.exists():
+        dest = old_dir / f"{path.stem}_更新前_{now:%Y%m%d-%H%M%S}-{n}{path.suffix}"
+        n += 1
+    shutil.move(str(path), str(dest))
+    return dest
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--work", default="データ/private/06-STEP4作業")
@@ -311,7 +325,7 @@ def main():
     ap.add_argument("--limit", type=int, default=0, help="--all-allowed の作成数の上限（試験用）")
     ap.add_argument("--out", default=None)
     ap.add_argument("--measurement", default="2026年9月測定", help="正式版の保存先フォルダ名（出力/無償レポート/<測定期>/PowerPoint/）")
-    ap.add_argument("--overwrite", action="store_true", help="正式版の保存先に同名ファイルがあっても上書きする（既定は停止）")
+    ap.add_argument("--overwrite", action="store_true", help="正式版の保存先に同名ファイルがあるとき、旧版を残さずに上書きする（既定は、旧版フォルダへ自動で移してから作り直す）")
     ap.add_argument("--no-pdf", action="store_true", help="正式版の PDF（PowerPoint の「PDF として保存」）を作らない")
     ap.add_argument("--formal-root", default=None, help="正式ルート（…\\AI Visibility）。指定すると、現行 pointer の資源スロット表とGate判定表を使う（SHA照合つき）")
     ap.add_argument("--slots-file", default=None, help="試作用: 資源3枠の元になるスロット表を指定（追記stageの確認用。正式版ではない）")
@@ -410,15 +424,17 @@ def main():
             print(f"SKIP {v['name']}: Gate が通っていません（{gate.decision_reason.iloc[0] if len(gate) else '不明'}）")
             continue
         out = out_root / (f"{v['name']}_無償診断レポート.pptx" if is_formal and not a.out else f"{v['name']}_無償診断レポート_{a.tag}.pptx")
-        if is_formal and not a.out and out.exists() and not a.overwrite:
-            print(f"STOP {v['name']}: 既に存在します（{out}）。旧版・試作へ移してから再実行するか、--overwrite を付けてください")
-            continue
         pdf = None
         if is_formal and not a.out and not a.no_pdf:
             pdf = out.parent.parent / "PDF" / f"{v['name']}_無償診断レポート.pdf"
-            if pdf.exists() and not a.overwrite:
-                print(f"STOP {v['name']}: PDF が既に存在します（{pdf}）。旧版・試作へ移してから再実行するか、--overwrite を付けてください")
-                continue
+        if is_formal and not a.out and not a.overwrite:
+            # 同名の正式版があれば、確認なしで 旧版 へ移してから作り直す（PowerPoint と PDF は同じ時刻で揃える）
+            _t = datetime.now()
+            _old = out.parent.parent / "旧版"
+            if out.exists():
+                print(f"旧版へ退避: {archive_old(out, _old / 'PowerPoint', _t)}")
+            if pdf is not None and pdf.exists():
+                print(f"旧版へ退避: {archive_old(pdf, _old / 'PDF', _t)}")
         build(tpl, v, issue, out)
         pdf_result = export_pdf(out, pdf) if pdf else "対象外"
         print(json.dumps({"municipality": v["name"], "out": str(out), "pdf": str(pdf) if pdf else None, "pdf_result": pdf_result, "warn": v["warn"], "values": {
