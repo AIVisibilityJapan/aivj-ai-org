@@ -101,12 +101,29 @@ def pick(base: Path, pat: str) -> Path:
     return c[-1]
 
 
+def _assert_baseline_current(formal_root, allow_unverified, files):
+    """層 D: baseline の台帳が正式ルートの現行ポインタと SHA で一致することを確かめる。古ければ停止する。"""
+    if not formal_root:
+        if allow_unverified:
+            return
+        raise Stop("--formal-root が必要（baseline が現行版か検査するため）。試験時のみ --allow-unverified-baseline")
+    import importlib.util as _iu
+    _p = Path(__file__).resolve().parent / "aiv_assert_current.py"
+    _s = _iu.spec_from_file_location("aiv_assert_current", _p); _m = _iu.module_from_spec(_s); _s.loader.exec_module(_m)
+    cur, _ver = _m.load_resolver()(Path(formal_root))
+    stale = [str(p) for p, _k, st in _m.compare(cur, list(files)) if st == "STALE"]
+    if stale:
+        raise Stop("baseline が現行版と違う（古い台帳は土台にできない）: " + "; ".join(stale))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--baseline-root", required=True)
     ap.add_argument("--spec-file", required=True)
     ap.add_argument("--measured-names", nargs="*", default=[], help="測定の固有名詞を含むCSV（列 candidate_name 等）。NEWASSET の名称照合に使う")
     ap.add_argument("--allow-no-measured", action="store_true", help="試験用（正式実行では使わない）")
+    ap.add_argument("--formal-root", default=None, help="正式ルート。baseline が現行ポインタと一致することの検査に使う（層 D）")
+    ap.add_argument("--allow-unverified-baseline", action="store_true", help="試験用: 現行版の検査を省略する（正式実行では使わない）")
     ap.add_argument("--stage-root", required=True)
     ap.add_argument("--version", required=True)
     ap.add_argument("--now", required=True)
@@ -131,6 +148,7 @@ def main():
 
     f = {"master": pick(base, "common_tourism_asset_master_v*.csv"), "alias": pick(base, "common_tourism_asset_alias_v*.csv"),
          "rel": pick(base, "common_asset_municipality_relation_v*.csv"), "slots": pick(base, "diagnostic_selector_v*_formal_slots_*.csv")}
+    _assert_baseline_current(a.formal_root, a.allow_unverified_baseline, list(f.values()))
     before = {k: sha(p) for k, p in f.items()}
     master, alias, rel, slots = (rd(f[k]) for k in ("master", "alias", "rel", "slots"))
     mnames = dict(zip(slots.municipality_id, slots.municipality_name))

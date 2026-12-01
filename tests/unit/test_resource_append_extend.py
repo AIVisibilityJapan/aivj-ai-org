@@ -1,5 +1,5 @@
 """追記ツール v2: 既存広域資産への所属自治体の追加（extend_municipality=1。D-092）のテスト。"""
-import importlib.util, json, subprocess, sys
+import importlib.util, json, os, subprocess, sys
 from pathlib import Path
 
 import pandas as pd
@@ -56,8 +56,9 @@ def _spec(tmp, extend="1", mid="262111", muni="京田辺市"):
 
 def _run(tmp, base, spec, meas, stage="stage"):
     return subprocess.run([sys.executable, str(TOOL), "--baseline-root", str(base), "--spec-file", str(spec), "--measured-names", str(meas),
-                           "--stage-root", str(tmp / stage), "--version", "1.5.2", "--now", "2026-11-27T12:00:00+09:00", "--strict"],
-                          capture_output=True, text=True)
+                           "--stage-root", str(tmp / stage), "--version", "1.5.2", "--now", "2026-11-27T12:00:00+09:00", "--strict", "--allow-unverified-baseline"],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          env={**os.environ, "PYTHONIOENCODING": "utf-8"})
 
 
 def test_extend_adds_municipality_and_fills_slot(tmp_path):

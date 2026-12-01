@@ -12,6 +12,13 @@
 - `aiv_r1_run_probe.py`: API の応答記録（Batch の output.jsonl など）から、モデル名と作成日時を全件集計する（読み取り専用。API 送信・書き込みなし）。`py scripts\aiv_r1_run_probe.py --root "<production_runs のフォルダ>"`。
 - 試験は `tests/unit/test_r1_values.py`。PC で pytest が一時フォルダの権限で失敗するときは、`$env:TEMP = "C:\Users\user\pytest-tmp"; $env:TMP = $env:TEMP` を先に実行する。
 
+## 第 2 回 出現率測定（ChatGPT）の質問一覧（2026-12-01 追加、判断ログ D-112・D-113）
+- `aiv_r2_build_question_list.py`: 第 1 回の質問一覧（`ai_execution_list_v3.csv`。読み取りのみ）から、第 2 回の質問一覧（全件 14,592 問）と試行用の一覧（672 問）を作る。**API は呼ばない**。第 1 回の条件と並び順を維持し、質問文は D-096・D-100・D-109〜D-111 に従う（地方ブロックは県名の一覧入りで、九州・東北のみ注記）。各質問に範囲外判定用の `expected_prefectures` 列を持たせる。`py -X utf8 scripts\aiv_r2_build_question_list.py --source "<ai_execution_list_v3.csv>" --out-full "<全件の出力先.csv>" --out-trial "<試行の出力先.csv>"`（`--seed` の既定は 20261201）。同じ入力・同じシードなら出力は同一（2026-12-01 の出力 SHA-256: 全件 838be720…fb9f6、試行 3e4f7a0b…126d5）。出力先は `データ/private/05-測定データ/01-出現率/2026年第2回/01_質問一覧/`。試験は未作成（2026-12-01 の作成時に、件数・ID・条件の組み合わせ・質問文の語・注記の検査を実行）。回答形式の文の文言は暫定。
+- `aiv_r2_make_batch_input.py`: 第 2 回の質問一覧 CSV から、OpenAI Batch の入力 JSONL（1 モデル 1 ファイル）と manifest（条件・件数・SHA・費用の見積もり）を作る。**API は呼ばず、API キーも扱わない**。`reasoning.effort` は必須で none／low のみ（省略すると GPT-6 系は既定の medium になるため。判断ログ D-116）。既存ファイルは上書きしない。`py -X utf8 scripts\aiv_r2_make_batch_input.py --questions "<質問一覧.csv>" --model gpt-6-luna --effort none --out-jsonl "<出力.jsonl>" --out-manifest "<出力.manifest.json>"`（`--dry-run` で検査と見積もりのみ）。`max_output_tokens` の既定 4,000 は暫定。試験は未作成。
+- `aiv_r2_parse_results.py`: 第 2 回の Batch 結果（output JSONL。読み取りのみ）を読み、回答の形式（「N位｜自治体｜スポット｜理由」）を検査して、回答ごとの表・順位の行ごとの表・集計（JSON）を出す。検出して記録するだけで止めない（D-107）: 4 区切りでない・順位が 1〜10 以外・順位の重複・同じ自治体表記の重複・理由が空・200 字超・途中で切れた（truncated）・status が completed でない・API エラー・形式が読めない。結果の usage から実トークン数と実費の目安も出す。**API は呼ばない。自治体マスターとの照合（範囲外の停止を含む）は別工程で未作成**で、自治体名は原文のまま出力する。`py -X utf8 scripts\aiv_r2_parse_results.py --results "<output.jsonl>" --questions "<質問一覧.csv>" --out-dir "<出力先>" --tag <識別子>`。試験は `tests/unit/test_r2_appearance.py`（合成データ。Batch 入力作成の試験も含む）。GPT-6 系の結果本文の細部は実物で未確認。
+- `aiv_r2_match_municipalities.py`: `aiv_r2_parse_results.py` の行表の自治体名を、Mart v2.4 の自治体マスター（SQLite。`mode=ro`）に照合し、質問の地域の範囲外を検出して**終了コード 2 で停止**する（D-105・D-108）。**同名の自治体は、県名の根拠（自治体欄の県名）または全国で一意のときだけ割り当て**、それ以外は ambiguous_name として候補つきで別枠に記録する（誤った都道府県への分類を避けるため。D-119）。政令市の区・「東京 23 区」・都道府県名・参考のみの村・未一致も別枠に記録。**API は呼ばない**。`py -X utf8 scripts\aiv_r2_match_municipalities.py --rows "<r2_rows_*.csv>" --questions "<質問一覧.csv>" --master "<Mart v2.4 の .sqlite>" --out-dir "<出力先>" --tag <識別子>`。試験は `tests/unit/test_r2_match.py`（合成マスター）。別名・旧名の表は無い。
+- `aiv_r2_preserve_raw.py`: 第 2 回の回答原文（Batch の入力・manifest・結果・エラー・状態 JSON）の保全の記録と検証。`record` は各ファイルの SHA-256・サイズ・行数、入力と結果の突き合わせ（欠け・重複・想定外の custom_id）、manifest と入力 SHA の一致、取得期限の目安（公式の既定は作成から 30 日）を記録（既存の記録は上書きしない）。`verify` は記録といまのファイルを照合し、違えば終了コード 1。**API は呼ばず、対象ファイルは読み取りのみ**。`py -X utf8 scripts\aiv_r2_preserve_raw.py record --tag <識別子> --input … --output … [--manifest … --error … --batch …] --out-dir …` ／ `… verify --record … --dir …`。試験は `tests/unit/test_r2_preserve.py`。手順は `データ\private\05-測定データ\01-出現率\2026年第2回\05_保全\手順.txt`。
+
 ## 無償レポート作成（STEP4）の主なスクリプト
 - `aiv_make_free_report.py`: 無償診断レポート（FMT v2.24 の pptx）を作る。`--formal-root` と `--ids` のみの正式版は `データ/private/06-STEP4作業/出力/無償レポート/<測定期>/PowerPoint/{自治体}_無償診断レポート.pptx` へ（既定の測定期は `2026年9月測定`、`--measurement` で変更。同名があると上書きせず停止、`--overwrite` で上書き）。試作・一括・検証は `旧版・試作/` へ。測定日の欄が長い日付でも枠に収まるよう、境界の図形を右へ動かす処理（`widen_cond_date`）を含む。
 - `aiv_resource_reorder_v1.py`: 1 自治体専用の観光資源の並べ替え・改名・別名の追加（op=SLOT／RENAME／ALIAS／NEWASSET／ADDRNOTE／RELFIX／CLEAR）を stage に作る。RELFIX は関係を SELF_RESOURCE に訂正（REGIONAL_CONTEXT に加え、2026-11-27 から BROAD_AREA も対象。山・川・渓谷の D-090）、CLEAR は枠を空にする（2026-11-20 追加。埋まっている枠は全て指定、空の枠は省略可）。試験は tests/unit/test_resource_reorder.py。承認番号・audit_ref が空なら停止。基準データは読み取りのみで、前後の SHA を照合する。拡張版（CLEAR・RELFIX）の独立レビューは未実施。
@@ -19,10 +26,23 @@
 - `aiv_free_report_start.py`（2026-11-30 追加、判断ログ D-097）: 自治体ごとに繰り返す準備と点検を 1 コマンドにする補助（既存ツールは変更しない）。`start --run-name 名前 --muni 自治体名:都道府県`（正式ルートの解決・候補抽出 → 現行の入力ファイルを浅いフォルダ `資源確認/入力_現行{selector版}_Gate{Gate版}/` にコピー。一時保存は使わない）、`refs --run 実行ID --muni-id MUNI_xxxxxx --date YYYYMMDD`（承認番号.csv を作る。確認①=基本・Gate 解除=-2・切替=-3、Gate 解除なしは切替=-2。追記指定と run フォルダの両方に同じ内容で書き、承認台帳に同じ番号があれば止まる）、`check --run 実行ID --ledger 台帳.csv`（stage の前の点検。判定語は aiv_gate_ledger_check.py の正本と同じ、必須列、承認番号の形式と Gate 解除の列、追記指定と run フォルダの承認番号の一致）、`inputs --run 実行ID`（現行の入力ファイルのコピーだけをやり直す）。標準の順序（D-099）: start → 台帳案 → **観光資源の事前確認（選んだ 3 資源と、それ以外の候補の両方を独立監査）** → 台帳へ反映 → refs → check → stage → approve1 → approve2。試験は `tests/unit/test_free_report_start.py`（9 件。独立レビューは未実施）。
 - 追記 → Gate → リリース → 切替の流れ: `aiv_resource_append_v2.py` → `aiv_gate_ledger_check.py` → `aiv_gate_release_stage.py` → `aiv_release_build.py` → `aiv_release_switch_v2.py`（validate／switch／rollback）。`aiv_gate_version_stage.py` は旧版（版名を直書き）で、現在は使わない。
 
+## 正式データの軽量版・現行版の索引（2026-11-30 追加）
+- `aiv_apa_mart_lite.py`: 正式 APA Report Mart（約 1.8 GB）から、自治体分析メモで使うテーブル（municipality_master・rankings・formal_source_registry・municipality_comparisons）だけを写した軽量版を作る。正式 Mart は `mode=ro&immutable=1` で開き、処理の前後でサイズ・更新時刻が同じことを確認する。値は再計算・加工せず、列ごとの型の内訳（NULL と 0 の区別）・長さ・数値合計を正式 Mart と突き合わせ、違えば採用しない。元の SHA-256・サイズ・抽出日を軽量版の中（`_lite_provenance`）と隣の `.manifest.json` に残す。`py -X utf8 scripts\aiv_apa_mart_lite.py --inspect`（中身の確認のみ）→ `--build`（既定の出力先は `04-自社資料/営業資料/自治体分析メモ_FMT/軽量版`。正式ルートの中なら停止）。400MB 以上なら終了コード 2。正式 Mart が更新されたら作り直す。試験は合成データで実施（実データでの実行は未実施）。
+- `aiv_formal_index.py`: 現行ポインタ（`*_formal_current.json` など）を読み、現行の版と置き場所の索引（`現行版索引.md`）と、outputs の版フォルダ・バックアップの整理案（`旧版整理案.csv`）を作る。読み取りのみで、移動・削除はしない。ポインタに無い値は「未取得」と書き、推測しない。`py -X utf8 scripts\aiv_formal_index.py`（既定の出力先は `05-測定データ/現行版索引`）。
+- `aiv_assert_current.py`（2026-12-01 追加、判断ログ D-123）: 共通資産台帳（master・alias・relation・selector スロット・Gate 判定表）のファイルまたはフォルダが、現行ポインタの SHA と一致するかを検査する（読み取りのみ）。古ければ終了コード 1 で停止。`py -X utf8 scripts\aiv_assert_current.py --formal-root "<…\AI Visibility>" <フォルダ|ファイル>`。試験は `tests/unit/test_assert_current.py`（6 件）。`aiv_make_free_report.py` は `--formal-root` が無いと停止する（旧い `資源確認/入力` を読まないため。`--verify38` を除く）。
+
 ## 更新履歴（新しい順）
 
 | 日付 | 変更 |
 |---|---|
+| 2026-12-01 | aiv_assert_current.py を追加（古い共通資産台帳の誤用防止。D-123）。aiv_make_free_report.py は --formal-root が無いと停止するようにした |
+| 2026-12-01 | aiv_r2_preserve_raw.py（第 2 回出現率の回答原文の保全の記録と検証。API は呼ばない。判断ログ D-120）と試験 tests/unit/test_r2_preserve.py を追加 |
+| 2026-12-01 | aiv_r2_match_municipalities.py（第 2 回出現率の自治体照合と範囲外の停止。API は呼ばない。判断ログ D-119）と試験 tests/unit/test_r2_match.py を追加 |
+| 2026-12-01 | aiv_r2_parse_results.py（第 2 回出現率の Batch 結果の形式検査。API は呼ばない。判断ログ D-117）と試験 tests/unit/test_r2_appearance.py（Batch 入力作成の試験を含む）を追加 |
+| 2026-12-01 | aiv_r2_make_batch_input.py（第 2 回出現率の Batch 入力 JSONL の作成。API は呼ばない。判断ログ D-116）を追加。試験は test_r2_appearance.py に追加 |
+| 2026-12-01 | 第 2 回質問一覧の出力先フォルダ名を `2026年第2回` に直した（判断ログ D-115）。コードは変更なし |
+| 2026-12-01 | aiv_r2_build_question_list.py（第 2 回出現率の質問一覧の作成。API は呼ばない）を追加。試験は未作成 |
+| 2026-11-30 | aiv_apa_mart_lite.py（APA Mart の軽量版）と aiv_formal_index.py（現行版の索引・旧版整理案）を追加。合成データでの試験のみ。実データでは未実行 |
 | 2026-11-27 | 独立レビューの指摘を aiv_resource_append_v2.py に反映（CSV 読込で "NA" 等を欠損扱いしない／自由記述の `|`・制御文字を不採用／diff に旧 updated_at を記録／docstring に extend の対象・`;` 正規化・BROAD_AREA の扱い（append は訂正しない、reorder の RELFIX は受ける）を明記）。試験 4 件追加（29 件合格） |
 | 2026-11-30 | 一時保存を使わない変更（D-106）: aiv_free_report_pipeline.py の要約を実行 ID フォルダへ、検査用コピーを廃止。aiv_free_report_start.py は入力コピーのみ（share→inputs）。試験 20 件・9 件 |
 | 2026-11-30 | 標準の順序に「観光資源の事前確認」を追加（D-099。start の案内表示も更新） |

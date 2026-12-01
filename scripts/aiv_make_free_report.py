@@ -321,6 +321,10 @@ def main():
     work = Path(a.work).resolve()
     tpl = work / "FMT" / "無償レポート_FMTv2.24.pptx"
     fr = resolve_formal(Path(a.formal_root).resolve()) if a.formal_root else None
+    if not fr and not a.verify38:
+        # 旧い入力（資源確認/入力 の selector 1.5.51・Gate 1.1.8）は使用禁止。現行版は --formal-root の現行ポインタだけ（判断ログ D-123）
+        raise SystemExit("STOP: --formal-root が必要です。省略すると旧い入力（selector 1.5.51・Gate 1.1.8）を使ってしまうため、停止します。"
+                         " 現行版は正式ルートの現行ポインタです（--verify38 の検証だけは旧い入力を使います）。")
     if fr:
         print(json.dumps({"formal": {k: str(v) for k, v in fr.items()}}, ensure_ascii=False))
     d = Data(work, Path(a.slots_file).resolve() if a.slots_file else (fr["slots"] if fr else None), fr["gate"] if fr else None)

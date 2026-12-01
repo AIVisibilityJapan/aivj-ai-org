@@ -111,11 +111,26 @@ def test_check_detects_mismatch_between_spec_and_run_copy(tmp_path, capsys):
     assert "一致しません" in capsys.readouterr().out
 
 
-def test_inputs_copies_current_files_to_flat_folder_and_is_idempotent(tmp_path):
+def _fake_current(root, ver):
+    files = {k: root / f"{k}.csv" for k in ("master", "selector", "alias", "relation", "gate")}
+    return lambda r, fr=None: (files, ver)
+
+
+def test_inputs_copies_current_files_to_flat_folder_and_is_idempotent(tmp_path, monkeypatch):
     root, run = make_repo(tmp_path)
+    monkeypatch.setattr(st, "current_inputs", _fake_current(root, {"selector": "1.5.65", "gate": "1.1.23"}))
     d, n = st.do_inputs(root, run)
     assert n == 5 and (d / "master.csv").exists() and (d / "gate.csv").exists()
     assert d.parent == root / "データ/private/06-STEP4作業/資源確認"          # 一時保存は使わない
     assert "一時保存" not in str(d)
     assert len(d.relative_to(root).parts) <= 5                              # 浅い（取り込みの深さ制限に収まる）
     assert st.do_inputs(root, run)[1] == 0
+
+
+def test_inputs_uses_current_version_not_run_creation_version(tmp_path, monkeypatch, capsys):
+    """層 D(2): run 作成時の版（state.json）ではなく、いまの現行ポインタの版でフォルダを作る。"""
+    root, run = make_repo(tmp_path)   # state.json は selector 1.5.65 / Gate 1.1.23
+    monkeypatch.setattr(st, "current_inputs", _fake_current(root, {"selector": "1.5.68", "gate": "1.1.26"}))
+    d, n = st.do_inputs(root, run)
+    assert d.name == "入力_現行1_5_68_Gate1_1_26"
+    assert "1.5.65" in capsys.readouterr().out    # 版が違うことを知らせる

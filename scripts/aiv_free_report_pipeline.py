@@ -243,7 +243,7 @@ def cmd_stage(ctx, a):
             raise Stop(f"測定固有名詞がありません: {sp['measured']}")
         for tag in ("a", "b"):
             d = first_free(rd_ / f"append_{tag}"); app_dirs.append(d)
-            ctx.sh(tool, ["--baseline-root", base, "--spec-file", spec_file, "--measured-names", sp["measured"],
+            ctx.sh(tool, ["--baseline-root", base, "--formal-root", ctx.fr, "--spec-file", spec_file, "--measured-names", sp["measured"],
                           "--stage-root", d, "--version", version, "--now", now] + (["--strict"] if kind == "append" else []), logs)
         if tree_hashes(app_dirs[0]) != tree_hashes(app_dirs[1]):
             raise Stop("同じ指定で 2 回作った追記 stage の出力が一致しません")

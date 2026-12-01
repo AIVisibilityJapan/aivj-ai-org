@@ -97,7 +97,7 @@ def spec(env, rows, name="spec.csv"):
 
 def run(env, sp, stage="stage", version="1.0.2", now="2026-11-20T10:00:00"):
     return subprocess.run([sys.executable, "-I", "-X", "utf8", str(SCRIPT), "--baseline-root", str(env / "base"), "--spec-file", str(sp),
-                           "--measured-names", str(env / "names.csv"), "--stage-root", str(env / stage), "--version", version, "--now", now],
+                           "--measured-names", str(env / "names.csv"), "--stage-root", str(env / stage), "--version", version, "--now", now, "--allow-unverified-baseline"],
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
                           env={**os.environ, "PYTHONIOENCODING": "utf-8"})
 
@@ -251,3 +251,12 @@ def test_relfix_other_relation_type_rejected(env):
     r = run(env, sp)
     assert r.returncode != 0
     assert "REGIONAL_CONTEXT / BROAD_AREA 以外" in r.stdout
+
+
+def test_baseline_unverified_stops_without_formal_root(env, tmp_path):
+    """層 D: --formal-root も --allow-unverified-baseline も無ければ、baseline が現行か確かめられないので停止する。"""
+    r = subprocess.run([sys.executable, "-I", "-X", "utf8", str(SCRIPT), "--baseline-root", str(env / "base"), "--spec-file", str(env / "none.csv"),
+                        "--measured-names", str(env / "names.csv"), "--stage-root", str(env / "stage_x"), "--version", "1.0.2",
+                        "--now", "2026-11-20T10:00:00"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    assert r.returncode != 0
+    assert "--formal-root" in (r.stdout + r.stderr)

@@ -36,7 +36,7 @@ STUB_APPEND = r'''
 import sys, csv, json, argparse
 from pathlib import Path
 ap = argparse.ArgumentParser()
-for k in ("baseline-root", "spec-file", "stage-root", "version", "now"): ap.add_argument("--" + k)
+for k in ("baseline-root", "formal-root", "spec-file", "stage-root", "version", "now"): ap.add_argument("--" + k)
 ap.add_argument("--measured-names", nargs="*"); ap.add_argument("--strict", action="store_true"); a = ap.parse_args()
 root = Path(a.stage_root); root.mkdir(parents=True)
 rows = list(csv.DictReader(open(a.spec_file, encoding="utf-8-sig")))

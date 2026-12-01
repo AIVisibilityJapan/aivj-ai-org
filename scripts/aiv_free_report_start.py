@@ -158,18 +158,37 @@ def load_state(root, run_id):
     return json.loads(p.read_text(encoding="utf-8"))
 
 
-def inputs_dir(root: Path, st) -> Path:
-    v = st.get("versions", {})
+FORMAL_REL = "データ/private/05-測定データ/AIV_FORMAL_ROOT_20261114/AI Visibility"
+
+
+def current_inputs(root: Path, formal_root=None):
+    """現行ポインタから、いま現行の入力ファイルと版を解決する（run 作成時の state.json は使わない。層 D(2)）。"""
+    fr = Path(formal_root) if formal_root else root / FORMAL_REL
+    p = Path(__file__).resolve().parent / "aiv_extract_candidates_one_v3.py"
+    spec = importlib.util.spec_from_file_location("aiv_extract_v3", p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    try:
+        return m.resolve(fr)
+    except SystemExit as e:
+        raise Stop(f"現行ポインタを解決できません: {e}")
+
+
+def inputs_dir(root: Path, ver) -> Path:
     f = lambda x: str(x).replace(".", "_")
-    return root / "データ/private/06-STEP4作業/資源確認" / f"入力_現行{f(v.get('selector', ''))}_Gate{f(v.get('gate', ''))}"
+    return root / "データ/private/06-STEP4作業/資源確認" / f"入力_現行{f(ver.get('selector', ''))}_Gate{f(ver.get('gate', ''))}"
 
 
-def do_inputs(root: Path, run_id: str):
-    """現行の入力ファイル（深い正式ルート内）を、既存の形式の浅いフォルダに写す。既にあるファイルは触らない。"""
+def do_inputs(root: Path, run_id: str, formal_root=None):
+    """現行の入力ファイル（深い正式ルート内）を、既存の形式の浅いフォルダに写す。既にあるファイルは触らない。
+    版は現行ポインタから解決する（run 作成時の版ではない）。"""
     st = load_state(root, run_id)
-    d = inputs_dir(root, st); n = 0
+    files, ver = current_inputs(root, formal_root)
+    old = st.get("versions", {})
+    if old.get("selector") and str(old.get("selector")) != str(ver.get("selector")):
+        print(f"注意: この run の作成時の selector は {old.get('selector')}、現行は {ver.get('selector')} です。現行の版のコピーを作ります。")
+    d = inputs_dir(root, ver); n = 0
     for k in CURRENT_KEYS:
-        p = st.get("files", {}).get(k)
+        p = files.get(k)
         if p and Path(p).exists():
             n += copy_new(Path(p), d / Path(p).name)
     return d, n
@@ -188,7 +207,7 @@ def cmd_start(root, a):
     if p.returncode != 0:
         raise Stop("prepare が失敗しました（上の表示を Claude に貼ってください）")
     run_id = f"{datetime.datetime.now(JST):%Y%m%d}_{a.run_name}"
-    d, n = do_inputs(root, run_id)
+    d, n = do_inputs(root, run_id, a.formal_root)
     print(f"\n現行の入力ファイルのコピー: {d}（新規 {n} ファイル）")
     print(f"抽出結果は {root / 'データ/private/06-STEP4作業/資源確認/出力'} の 候補抽出_… にあります（Claude はそのまま読めます）。")
     print(f"次: Claude に「{run_id} の抽出を読んで台帳を作って」と伝える。")
@@ -242,7 +261,7 @@ def cmd_check(root, a):
 
 
 def cmd_inputs(root, a):
-    d, n = do_inputs(root, a.run)
+    d, n = do_inputs(root, a.run, a.formal_root)
     print(f"現行の入力ファイルのコピー: {d}（新規 {n} ファイル）")
 
 
