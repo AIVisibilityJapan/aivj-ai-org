@@ -34,7 +34,9 @@ EVAL_JA = {"hot_spring": "温泉", "gourmet": "グルメ", "nature": "自然景�
            "family_travel": "家族旅行", "friends_travel": "友人旅行"}
 CAT_DISPLAY = {"海・マリンレジャー": "海・川・湖のウォーターアクティビティ"}
 COND_DATE = "2026年9月1日～9月30日"  # 既定（第 1 回）。--cond-date で差し替え
-NEXT_DATE = "2027年1月"
+NEXT_DATE = "2027年1月"  # 既定（第 1 回）。--next-date で差し替え
+RATE_LABEL_TOP_EMU, RATE_NOTE_TOP_EMU, RATE_NOTE_HEIGHT_EMU = 4335000, 4495000, 195000
+RATE_NOTE_K3_K7 = "AI回答への上位3位以内の登場割合\n(　)は上位7位以内の登場割合"  # --rates-k3 を使うときの「出現率」の注記
 
 
 TOKYO23 = "APA_TOKYO_23"
@@ -84,7 +86,8 @@ def nat_band(rank: int):
 
 class Data:
     def __init__(self, work: Path, slots_file: Path | None = None, gate_file: Path | None = None,
-                 rates_overall: Path | None = None, category_rates: Path | None = None):
+                 rates_overall: Path | None = None, category_rates: Path | None = None,
+                 rates_k3: Path | None = None):
         res = work / "出力"
         self.work = work
         m = pd.read_csv(latest(res, "値探索_*") / "02_membership.csv", encoding="utf-8-sig")
@@ -98,6 +101,8 @@ class Data:
         ex = latest(res, "追加値_*")
         self.rates = pd.read_csv(rates_overall or ex / "01_rates_overall.csv", encoding="utf-8-sig")
         self.neg = pd.read_csv(ex / "02_negative.csv", encoding="utf-8-sig")
+        # rates_k3 を指定すると、出現率 3 つを「上位3位以内(上位7位以内)」の併記にする（第 2 回用。--rates-overall が上位7位以内）
+        self.rates_k3 = pd.read_csv(rates_k3, encoding="utf-8-sig") if rates_k3 else None
         slots = slots_file or latest(work / "入力", "diagnostic_selector_v1_5_51_formal_slots_*.csv")
         self.slots = pd.read_csv(slots, encoding="utf-8-sig", dtype=str).fillna("")
         self.gate = pd.read_csv(gate_file or work / "入力" / "gate_municipality_status_v1_1_8.csv", encoding="utf-8-sig", dtype=str).fillna("")
@@ -125,6 +130,9 @@ class Data:
         pg, pb = band(pref_rank, len(pf_s), pref)
         ov = self.rates[(self.rates.municipality_id == mid) & (self.rates.metric_type == "overall_scope_rate")].set_index("scope").appearance_rate
         rate = [f"{ov[s]:.1%}" if (s != "region_block" or not no_block) else "―" for s in ("national", "region_block", "prefecture")]
+        if self.rates_k3 is not None:  # 上位3位以内の割合(上位7位以内の割合)
+            ov3 = self.rates_k3[(self.rates_k3.municipality_id == mid) & (self.rates_k3.metric_type == "overall_scope_rate")].set_index("scope").appearance_rate
+            rate = [f"{ov3[s]:.1%}({ov[s]:.1%})" if (s != "region_block" or not no_block) else "―" for s in ("national", "region_block", "prefecture")]
         # 強み・弱み
         g = self.cat[(self.cat.municipality_id == mid) & (self.cat.scope == "all_scopes")].set_index("category_name").appearance_rate
         r = {c: g[c] for c in self.order}
@@ -154,7 +162,7 @@ class Data:
         n = int(self.neg[self.neg.municipality_id == apa_id].negative_reason_count_total_raw.iloc[0])
         return {"mid": mid, "name": name, "pref": pref, "block": ("地域ブロック（対象外）" if no_block else blk.replace("地方", "ブロック")), "no_block": bool(no_block), "code": mid.replace("MUNI_", ""),
                 "rank": rank, "rate": rate, "grades": [ng, rg, pg], "subs": [nb, rb, pb], "high": high, "low": low,
-                "comp": comp, "assets": assets, "neg": n, "warn": warn}
+                "comp": comp, "assets": assets, "neg": n, "warn": warn, "k3": self.rates_k3 is not None}
 
 
 def set_text(shape, text: str):
@@ -199,15 +207,17 @@ def wrap_value_box(shape, text: str):
         r.font.size = int(size * 12700)
 
 
-def shape_map(v: dict, issue: str, cond_date: str | None = None) -> dict:
+def shape_map(v: dict, issue: str, cond_date: str | None = None, next_date: str | None = None) -> dict:
     t = {
         "REPORT_ID": f"Report ID：AIV-{v['code']}-2026Q4", "ISSUE_DATE": f"発行日：{issue}",
         "FOOTER_LEFT": f"AI 可視性分析レポート［ダイジェスト版］／ {v['pref']} {v['name']}",
         "COND_VALUE_TARGET": f"{v['pref']} {v['name']}", "COND_VALUE_DATE": cond_date or COND_DATE,
         "SCORE_TH_2": v["block"], "SCORE_TH_3": v["pref"],
         "HIGH_VALUE": v["high"], "LOW_VALUE": v["low"],
-        "NEG_STATUS": "検出あり" if v["neg"] > 0 else "検出なし", "NEG_COUNT": f"{v['neg']}件", "NEXT_DATE": NEXT_DATE,
+        "NEG_STATUS": "検出あり" if v["neg"] > 0 else "検出なし", "NEG_COUNT": f"{v['neg']}件", "NEXT_DATE": next_date or NEXT_DATE,
     }
+    if v.get("k3"):
+        t["SCORE_R1_NOTE"] = RATE_NOTE_K3_K7
     if v.get("no_block"):
         t["SCORE_FOOTNOTE"] = "※出現率は各基準で母集団が異なります。自治体ランキングはAPA総合順位を使用します。" + f"{v['pref']}は地域ブロックの対象外です。"
     for i in range(3):
@@ -244,13 +254,19 @@ def strip_template_metadata(prs) -> None:
     prs.core_properties.last_modified_by = ""
 
 
-def build(template: Path, v: dict, issue: str, out: Path, cond_date: str | None = None):
+def build(template: Path, v: dict, issue: str, out: Path, cond_date: str | None = None, next_date: str | None = None):
     prs = Presentation(str(template))
-    t = shape_map(v, issue, cond_date)
+    t = shape_map(v, issue, cond_date, next_date)
     for s in prs.slides:
         for sh in s.shapes:
             if sh.has_text_frame and sh.name in t:
                 set_text(sh, t[sh.name])
+                if sh.name == "SCORE_R1_NOTE" and "\n" in t[sh.name]:
+                    # 注記が 2 行になる分、「出現率」の行（4,325,557〜4,736,390 EMU）に収まるよう、見出しを少し上げて注記の枠を伸ばす。文字の大きさは変えない
+                    sh.top, sh.height = RATE_NOTE_TOP_EMU, RATE_NOTE_HEIGHT_EMU
+                    for lab in s.shapes:
+                        if lab.name == "SCORE_R1_LABEL":
+                            lab.top = RATE_LABEL_TOP_EMU
                 if sh.name in ("HIGH_VALUE", "LOW_VALUE"):
                     wrap_value_box(sh, t[sh.name])
     for s in prs.slides:
@@ -328,6 +344,8 @@ def main():
     ap.add_argument("--cond-date", default=None, help="条件欄の測定日（例: 2026年12月1日～12月31日）。省略時は第 1 回の既定。--verify38 では使わない")
     ap.add_argument("--rates-overall", default=None, help="出現率 3 つ（全国・ブロック・都道府県）の CSV を差し替える（第 2 回用）。省略時は第 1 回")
     ap.add_argument("--category-rates", default=None, help="分野別出現率の CSV を差し替える（第 2 回用）。省略時は第 1 回")
+    ap.add_argument("--rates-k3", default=None, help="上位3位以内の出現率 3 つ（全国・ブロック・都道府県）の CSV（第 2 回用。aiv_r2_report_inputs.py の出力）。指定すると「上位3位以内(上位7位以内)」の併記と注記に変わる。--rates-overall が上位7位以内")
+    ap.add_argument("--next-date", default=None, help="次回配信予定の表示（例: 2027年4月）。省略時は第 1 回の既定")
     ap.add_argument("--verify38", action="store_true")
     ap.add_argument("--all-allowed", action="store_true", help="Gate許可の全自治体を作る。作れない自治体は理由を manifest.csv に残して続行")
     ap.add_argument("--limit", type=int, default=0, help="--all-allowed の作成数の上限（試験用）")
@@ -349,10 +367,11 @@ def main():
                          " 現行版は正式ルートの現行ポインタです（--verify38 の検証だけは旧い入力を使います）。")
     if fr:
         print(json.dumps({"formal": {k: str(v) for k, v in fr.items()}}, ensure_ascii=False))
-    if a.verify38 and (a.cond_date or a.rates_overall or a.category_rates):
-        raise SystemExit("STOP: --verify38 は第 1 回の再現試験です。--cond-date / --rates-overall / --category-rates とは併用できません")
+    if a.verify38 and (a.cond_date or a.rates_overall or a.category_rates or a.rates_k3 or a.next_date):
+        raise SystemExit("STOP: --verify38 は第 1 回の再現試験です。--cond-date / --rates-overall / --category-rates / --rates-k3 / --next-date とは併用できません")
     d = Data(work, Path(a.slots_file).resolve() if a.slots_file else (fr["slots"] if fr else None), fr["gate"] if fr else None,
-             Path(a.rates_overall).resolve() if a.rates_overall else None, Path(a.category_rates).resolve() if a.category_rates else None)
+             Path(a.rates_overall).resolve() if a.rates_overall else None, Path(a.category_rates).resolve() if a.category_rates else None,
+             Path(a.rates_k3).resolve() if a.rates_k3 else None)
     today = date.today()
     issue = a.issue or f"{today.year}年{today.month}月{today.day}日"
     stamp = f"{today:%Y%m%d}"
@@ -398,7 +417,7 @@ def main():
                     rec.update(status="HOLD", reason="；".join(v["warn"]))
                 else:
                     out = out_root / f"{v['pref']}{v['name']}_無償診断レポート_{a.tag}.pptx"
-                    build(tpl, v, issue, out, a.cond_date)
+                    build(tpl, v, issue, out, a.cond_date, a.next_date)
                     rec.update(status="CREATED", file=str(out))
             except HoldError as e:
                 rec.update(status="HOLD", reason=str(e))
@@ -419,14 +438,14 @@ def main():
             names = [x.strip() or "―" for x in a.assets.split(",")][:3]
             v["assets"] = names + ["―"] * (3 - len(names))
             out = out_root / f"{v['name']}_無償診断レポート_{a.tag}_資源仮置き.pptx"
-            build(tpl, v, issue, out, a.cond_date)
+            build(tpl, v, issue, out, a.cond_date, a.next_date)
             print(json.dumps({"municipality": v["name"], "out": str(out), "TRIAL": "資源は仮置き（正式版ではない）", "warn": v["warn"], "values": {
                 "rank": v["rank"], "rate": v["rate"], "grades": v["grades"], "high": v["high"], "low": v["low"],
                 "comp": v["comp"], "assets": v["assets"], "neg": v["neg"]}}, ensure_ascii=False))
             continue
         if a.ignore_gate and not allowed:
             out = out_root / f"{v['name']}_無償診断レポート_{a.tag}_Gate未通過試作.pptx"
-            build(tpl, v, issue, out, a.cond_date)
+            build(tpl, v, issue, out, a.cond_date, a.next_date)
             print(json.dumps({"municipality": v["name"], "out": str(out), "TRIAL": "Gate未通過の試作（正式版ではない）", "warn": v["warn"], "values": {
                 "rank": v["rank"], "rate": v["rate"], "grades": v["grades"], "high": v["high"], "low": v["low"],
                 "comp": v["comp"], "assets": v["assets"], "neg": v["neg"]}}, ensure_ascii=False))
@@ -446,7 +465,7 @@ def main():
                 print(f"旧版へ退避: {archive_old(out, _old / 'PowerPoint', _t)}")
             if pdf is not None and pdf.exists():
                 print(f"旧版へ退避: {archive_old(pdf, _old / 'PDF', _t)}")
-        build(tpl, v, issue, out, a.cond_date)
+        build(tpl, v, issue, out, a.cond_date, a.next_date)
         pdf_result = export_pdf(out, pdf) if pdf else "対象外"
         print(json.dumps({"municipality": v["name"], "out": str(out), "pdf": str(pdf) if pdf else None, "pdf_result": pdf_result, "warn": v["warn"], "values": {
             "rank": v["rank"], "rate": v["rate"], "grades": v["grades"], "high": v["high"], "low": v["low"],
