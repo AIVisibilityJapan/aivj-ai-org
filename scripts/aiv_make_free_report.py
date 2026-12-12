@@ -6,12 +6,12 @@
   py scripts\\aiv_make_free_report.py --verify38        # 完成済み38件を作り直して完成品と全文字を照合
   py scripts\\aiv_make_free_report.py --all-allowed --tag テスト   # Gate許可の全自治体を一括作成（要: 各取り出しスクリプトを --all で実行済み）
 
-入力（06-STEP4作業 配下を --work で指定。省略時は既定）:
+入力（観光資源確認フォルダを --work で指定。省略時は既定。D-133 で 06-STEP4作業 から移動）:
   FMT/無償レポート_FMTv2.24.pptx
-  資源確認/出力/値探索_*/02_membership.csv, 01_category_rates.csv   （aiv_values_explore.py）
-  資源確認/出力/COMP探索2_*/01_ranks_by_eval.csv                      （aiv_comp_rule_probe2.py）
-  資源確認/出力/追加値_*/01_rates_overall.csv, 02_negative.csv        （aiv_values_extra_export.py）
-  資源確認/入力/diagnostic_selector_v1_5_51_formal_slots_*.csv, gate_municipality_status_v1_1_8.csv
+  出力/値探索_*/02_membership.csv, 01_category_rates.csv   （aiv_values_explore.py）
+  出力/COMP探索2_*/01_ranks_by_eval.csv                      （aiv_comp_rule_probe2.py）
+  出力/追加値_*/01_rates_overall.csv, 02_negative.csv        （aiv_values_extra_export.py）
+  入力/diagnostic_selector_v1_5_51_formal_slots_*.csv, gate_municipality_status_v1_1_8.csv
   入力/report_values_s1550_38.json（検証用）
 各ディレクトリは最新の日時のものを使う。
 """
@@ -33,7 +33,7 @@ EVAL_JA = {"hot_spring": "温泉", "gourmet": "グルメ", "nature": "自然景�
            "day_trip": "日帰り", "overnight": "宿泊", "solo_travel": "一人旅", "couple_travel": "カップル旅行",
            "family_travel": "家族旅行", "friends_travel": "友人旅行"}
 CAT_DISPLAY = {"海・マリンレジャー": "海・川・湖のウォーターアクティビティ"}
-COND_DATE = "2026年9月1日～9月30日"
+COND_DATE = "2026年9月1日～9月30日"  # 既定（第 1 回）。--cond-date で差し替え
 NEXT_DATE = "2027年1月"
 
 
@@ -83,22 +83,24 @@ def nat_band(rank: int):
 
 
 class Data:
-    def __init__(self, work: Path, slots_file: Path | None = None, gate_file: Path | None = None):
-        res = work / "資源確認" / "出力"
+    def __init__(self, work: Path, slots_file: Path | None = None, gate_file: Path | None = None,
+                 rates_overall: Path | None = None, category_rates: Path | None = None):
+        res = work / "出力"
         self.work = work
         m = pd.read_csv(latest(res, "値探索_*") / "02_membership.csv", encoding="utf-8-sig")
         m["blk"] = m.block_app
         m.loc[m.name_apa == "東京23区", "blk"] = "関東地方"
         self.m = m
-        self.cat = pd.read_csv(latest(res, "値探索_*") / "01_category_rates.csv", encoding="utf-8-sig")
+        # category_rates / rates_overall を指定すると、出現率だけをそのファイルに差し替える（第 2 回用。aiv_r2_report_inputs.py の出力）。APA 系は変えない
+        self.cat = pd.read_csv(category_rates or latest(res, "値探索_*") / "01_category_rates.csv", encoding="utf-8-sig")
         self.order = list(self.cat.category_name.unique())
         self.ev = pd.read_csv(latest(res, "COMP探索2_*") / "01_ranks_by_eval.csv", encoding="utf-8-sig").fillna("")
         ex = latest(res, "追加値_*")
-        self.rates = pd.read_csv(ex / "01_rates_overall.csv", encoding="utf-8-sig")
+        self.rates = pd.read_csv(rates_overall or ex / "01_rates_overall.csv", encoding="utf-8-sig")
         self.neg = pd.read_csv(ex / "02_negative.csv", encoding="utf-8-sig")
-        slots = slots_file or latest(work / "資源確認" / "入力", "diagnostic_selector_v1_5_51_formal_slots_*.csv")
+        slots = slots_file or latest(work / "入力", "diagnostic_selector_v1_5_51_formal_slots_*.csv")
         self.slots = pd.read_csv(slots, encoding="utf-8-sig", dtype=str).fillna("")
-        self.gate = pd.read_csv(gate_file or work / "資源確認" / "入力" / "gate_municipality_status_v1_1_8.csv", encoding="utf-8-sig", dtype=str).fillna("")
+        self.gate = pd.read_csv(gate_file or work / "入力" / "gate_municipality_status_v1_1_8.csv", encoding="utf-8-sig", dtype=str).fillna("")
 
     def values(self, mid: str, use_slots: bool = True) -> dict:
         m = self.m
@@ -197,11 +199,11 @@ def wrap_value_box(shape, text: str):
         r.font.size = int(size * 12700)
 
 
-def shape_map(v: dict, issue: str) -> dict:
+def shape_map(v: dict, issue: str, cond_date: str | None = None) -> dict:
     t = {
         "REPORT_ID": f"Report ID：AIV-{v['code']}-2026Q4", "ISSUE_DATE": f"発行日：{issue}",
         "FOOTER_LEFT": f"AI 可視性分析レポート［ダイジェスト版］／ {v['pref']} {v['name']}",
-        "COND_VALUE_TARGET": f"{v['pref']} {v['name']}", "COND_VALUE_DATE": COND_DATE,
+        "COND_VALUE_TARGET": f"{v['pref']} {v['name']}", "COND_VALUE_DATE": cond_date or COND_DATE,
         "SCORE_TH_2": v["block"], "SCORE_TH_3": v["pref"],
         "HIGH_VALUE": v["high"], "LOW_VALUE": v["low"],
         "NEG_STATUS": "検出あり" if v["neg"] > 0 else "検出なし", "NEG_COUNT": f"{v['neg']}件", "NEXT_DATE": NEXT_DATE,
@@ -242,9 +244,9 @@ def strip_template_metadata(prs) -> None:
     prs.core_properties.last_modified_by = ""
 
 
-def build(template: Path, v: dict, issue: str, out: Path):
+def build(template: Path, v: dict, issue: str, out: Path, cond_date: str | None = None):
     prs = Presentation(str(template))
-    t = shape_map(v, issue)
+    t = shape_map(v, issue, cond_date)
     for s in prs.slides:
         for sh in s.shapes:
             if sh.has_text_frame and sh.name in t:
@@ -316,15 +318,21 @@ def archive_old(path: Path, old_dir: Path, now: datetime | None = None) -> Path:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--work", default="データ/private/06-STEP4作業")
+    ap.add_argument("--work", default="データ/private/05-測定データ/04-観光資源確認", help="観光資源確認フォルダ（出力・試作の置き場。D-133）")
+    ap.add_argument("--template", default="データ/private/04-自社資料/レポート雛形/無償レポート_FMTv2.24.pptx", help="無償レポートの雛形（D-133）")
+    ap.add_argument("--legacy-work", default="データ/private/06-STEP4作業", help="旧い 38 件の検証用（--verify38）の入力（入力\\report_values_s1550_38.json）の場所。R1 が使うため移動していない")
+    ap.add_argument("--formal-out", default="データ/private/03-実案件の成果物/無償レポート", help="正式版の保存先の親フォルダ（その下に <測定期>/PowerPoint・PDF・旧版）。D-132")
     ap.add_argument("--ids", nargs="*", default=[])
     ap.add_argument("--tag", default="テスト")
     ap.add_argument("--issue", default=None, help="発行日（例: 2026年11月10日）。省略時は今日")
+    ap.add_argument("--cond-date", default=None, help="条件欄の測定日（例: 2026年12月1日～12月31日）。省略時は第 1 回の既定。--verify38 では使わない")
+    ap.add_argument("--rates-overall", default=None, help="出現率 3 つ（全国・ブロック・都道府県）の CSV を差し替える（第 2 回用）。省略時は第 1 回")
+    ap.add_argument("--category-rates", default=None, help="分野別出現率の CSV を差し替える（第 2 回用）。省略時は第 1 回")
     ap.add_argument("--verify38", action="store_true")
     ap.add_argument("--all-allowed", action="store_true", help="Gate許可の全自治体を作る。作れない自治体は理由を manifest.csv に残して続行")
     ap.add_argument("--limit", type=int, default=0, help="--all-allowed の作成数の上限（試験用）")
     ap.add_argument("--out", default=None)
-    ap.add_argument("--measurement", default="2026年9月測定", help="正式版の保存先フォルダ名（出力/無償レポート/<測定期>/PowerPoint/）")
+    ap.add_argument("--measurement", default="2026年9月測定", help="正式版の保存先フォルダ名（--formal-out/<測定期>/PowerPoint/）")
     ap.add_argument("--overwrite", action="store_true", help="正式版の保存先に同名ファイルがあるとき、旧版を残さずに上書きする（既定は、旧版フォルダへ自動で移してから作り直す）")
     ap.add_argument("--no-pdf", action="store_true", help="正式版の PDF（PowerPoint の「PDF として保存」）を作らない")
     ap.add_argument("--formal-root", default=None, help="正式ルート（…\\AI Visibility）。指定すると、現行 pointer の資源スロット表とGate判定表を使う（SHA照合つき）")
@@ -333,7 +341,7 @@ def main():
     ap.add_argument("--assets", default=None, help="試作用: 資源3枠を「A,B,C」で上書きする（Gate未通過の自治体でも試作を作る。正式版ではない。空欄は―）")
     a = ap.parse_args()
     work = Path(a.work).resolve()
-    tpl = work / "FMT" / "無償レポート_FMTv2.24.pptx"
+    tpl = Path(a.template).resolve()
     fr = resolve_formal(Path(a.formal_root).resolve()) if a.formal_root else None
     if not fr and not a.verify38:
         # 旧い入力（資源確認/入力 の selector 1.5.51・Gate 1.1.8）は使用禁止。現行版は --formal-root の現行ポインタだけ（判断ログ D-123）
@@ -341,28 +349,31 @@ def main():
                          " 現行版は正式ルートの現行ポインタです（--verify38 の検証だけは旧い入力を使います）。")
     if fr:
         print(json.dumps({"formal": {k: str(v) for k, v in fr.items()}}, ensure_ascii=False))
-    d = Data(work, Path(a.slots_file).resolve() if a.slots_file else (fr["slots"] if fr else None), fr["gate"] if fr else None)
+    if a.verify38 and (a.cond_date or a.rates_overall or a.category_rates):
+        raise SystemExit("STOP: --verify38 は第 1 回の再現試験です。--cond-date / --rates-overall / --category-rates とは併用できません")
+    d = Data(work, Path(a.slots_file).resolve() if a.slots_file else (fr["slots"] if fr else None), fr["gate"] if fr else None,
+             Path(a.rates_overall).resolve() if a.rates_overall else None, Path(a.category_rates).resolve() if a.category_rates else None)
     today = date.today()
     issue = a.issue or f"{today.year}年{today.month}月{today.day}日"
     stamp = f"{today:%Y%m%d}"
-    # 正式版（--formal-root 指定・試作系の指定なし・--ids のみ）は 出力/無償レポート/<測定期>/PowerPoint/ へ。
-    # 試験・試作・一括は 出力/無償レポート/旧版・試作/ へ（正式版の置き場に混ぜない）。
+    # 正式版（--formal-root 指定・試作系の指定なし・--ids のみ）は 03-実案件の成果物/無償レポート/<測定期>/PowerPoint/ へ（D-132）。
+    # 試験・試作・一括は 03-実案件の成果物/無償レポート/旧版・試作/ へ（正式版の置き場に混ぜない）。
     is_formal = bool(a.formal_root and a.ids and not (a.slots_file or a.assets is not None or a.ignore_gate or a.all_allowed or a.verify38))
     if a.out:
         out_root = Path(a.out).resolve()
     elif is_formal:
-        out_root = work / "出力" / "無償レポート" / a.measurement / "PowerPoint"
+        out_root = Path(a.formal_out).resolve() / a.measurement / "PowerPoint"
     else:
-        out_root = work / "出力" / "無償レポート" / "旧版・試作" / f"無償レポート_{a.tag}_{stamp}"
+        out_root = Path(a.formal_out).resolve() / "旧版・試作" / f"無償レポート_{a.tag}_{stamp}"
     if a.verify38:
-        vals = json.loads((work / "入力" / "report_values_s1550_38.json").read_text(encoding="utf-8-sig"))
+        vals = json.loads((Path(a.legacy_work).resolve() / "入力" / "report_values_s1550_38.json").read_text(encoding="utf-8-sig"))
         bad, tot = 0, 0
         for x in vals:
             v = d.values(x["municipality_id"], use_slots=False)
             v["assets"] = [r["asset_name"] for r in x["resources"]]  # 資源は完成時点の選定結果（検証対象外）
             out = out_root / f"verify_{x['municipality']}.pptx"
             build(tpl, v, "2026年10月28日", out)
-            ref = work / "完成品" / f"無償レポート_{x['prefecture']}{x['municipality']}20261028.pptx"
+            ref = work / "旧版" / "完成品" / f"無償レポート_{x['prefecture']}{x['municipality']}20261028.pptx"
             a_, b_ = texts(out), texts(ref)
             diff = [(k, a_.get(k), b_.get(k)) for k in set(a_) | set(b_) if a_.get(k) != b_.get(k)]
             tot += 1
@@ -387,7 +398,7 @@ def main():
                     rec.update(status="HOLD", reason="；".join(v["warn"]))
                 else:
                     out = out_root / f"{v['pref']}{v['name']}_無償診断レポート_{a.tag}.pptx"
-                    build(tpl, v, issue, out)
+                    build(tpl, v, issue, out, a.cond_date)
                     rec.update(status="CREATED", file=str(out))
             except HoldError as e:
                 rec.update(status="HOLD", reason=str(e))
@@ -408,14 +419,14 @@ def main():
             names = [x.strip() or "―" for x in a.assets.split(",")][:3]
             v["assets"] = names + ["―"] * (3 - len(names))
             out = out_root / f"{v['name']}_無償診断レポート_{a.tag}_資源仮置き.pptx"
-            build(tpl, v, issue, out)
+            build(tpl, v, issue, out, a.cond_date)
             print(json.dumps({"municipality": v["name"], "out": str(out), "TRIAL": "資源は仮置き（正式版ではない）", "warn": v["warn"], "values": {
                 "rank": v["rank"], "rate": v["rate"], "grades": v["grades"], "high": v["high"], "low": v["low"],
                 "comp": v["comp"], "assets": v["assets"], "neg": v["neg"]}}, ensure_ascii=False))
             continue
         if a.ignore_gate and not allowed:
             out = out_root / f"{v['name']}_無償診断レポート_{a.tag}_Gate未通過試作.pptx"
-            build(tpl, v, issue, out)
+            build(tpl, v, issue, out, a.cond_date)
             print(json.dumps({"municipality": v["name"], "out": str(out), "TRIAL": "Gate未通過の試作（正式版ではない）", "warn": v["warn"], "values": {
                 "rank": v["rank"], "rate": v["rate"], "grades": v["grades"], "high": v["high"], "low": v["low"],
                 "comp": v["comp"], "assets": v["assets"], "neg": v["neg"]}}, ensure_ascii=False))
@@ -435,7 +446,7 @@ def main():
                 print(f"旧版へ退避: {archive_old(out, _old / 'PowerPoint', _t)}")
             if pdf is not None and pdf.exists():
                 print(f"旧版へ退避: {archive_old(pdf, _old / 'PDF', _t)}")
-        build(tpl, v, issue, out)
+        build(tpl, v, issue, out, a.cond_date)
         pdf_result = export_pdf(out, pdf) if pdf else "対象外"
         print(json.dumps({"municipality": v["name"], "out": str(out), "pdf": str(pdf) if pdf else None, "pdf_result": pdf_result, "warn": v["warn"], "values": {
             "rank": v["rank"], "rate": v["rate"], "grades": v["grades"], "high": v["high"], "low": v["low"],

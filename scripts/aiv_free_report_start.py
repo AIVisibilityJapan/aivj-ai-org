@@ -12,6 +12,9 @@
       stage の前の点検（台帳の判定語・必須列・承認番号の形式と Gate 解除の列・run フォルダとの一致）。
   py scripts\\aiv_free_report_start.py inputs --run 実行ID
       現行の入力ファイルのコピーだけをやり直す（既にあれば何もしない）。
+  py scripts\\aiv_free_report_start.py ready --run 実行ID --muni-id … --date 20261204 --ledger 台帳.csv [--candidates … --append-spec|--reorder-spec … --measured …]
+      refs → check → stage を続けて実行する（設計案 §11・D-151）。どこかで止まったらそこで止まる。stage 済みなら「完了済み」と表示して終わる。
+      確認①②（approve1・approve2）は含まない。
 
 ファイルは Python で UTF-8（BOM 付き）に書く（PowerShell の .NET 相対パス問題を避ける）。削除・上書きはしない（承認番号.csv は同一内容のときだけ置き換え可）。
 """
@@ -83,7 +86,7 @@ def gate_blocked(gate_rows, mid: str) -> bool:
     raise Stop(f"Gate 表に自治体がありません: {mid}")
 
 
-def make_refs(muni_ids, date: str, gate_rows, used_refs=()):
+def make_refs(muni_ids, date: str, gate_rows, used_refs=(), round_q: str = "第1回3Q"):
     """承認番号の行を作る（純粋な関数）。確認①=基本、Gate 解除 -2、切替 -3（Gate 解除なしは切替 -2）。"""
     if not re.fullmatch(r"\d{8}", date):
         raise Stop(f"--date は YYYYMMDD: {date}")
@@ -91,7 +94,7 @@ def make_refs(muni_ids, date: str, gate_rows, used_refs=()):
     for m in muni_ids:
         mid = mid_norm(m)
         code = mid[5:]
-        base = f"2026第1回3Q-{code}-{date}"
+        base = f"2026{round_q}-{code}-{date}"
         gate = gate_blocked(gate_rows, mid)
         ref_gate = f"{base}-2" if gate else ""
         ref_switch = f"{base}-3" if gate else f"{base}-2"
@@ -148,7 +151,7 @@ def copy_new(src: Path, dst: Path):
 
 
 def run_dir(root: Path, run_id: str) -> Path:
-    return root / "データ/private/06-STEP4作業/資源確認/一括" / run_id
+    return root / "データ/private/05-測定データ/04-観光資源確認/一括" / run_id
 
 
 def load_state(root, run_id):
@@ -175,7 +178,7 @@ def current_inputs(root: Path, formal_root=None):
 
 def inputs_dir(root: Path, ver) -> Path:
     f = lambda x: str(x).replace(".", "_")
-    return root / "データ/private/06-STEP4作業/資源確認" / f"入力_現行{f(ver.get('selector', ''))}_Gate{f(ver.get('gate', ''))}"
+    return root / "データ/private/05-測定データ/04-観光資源確認" / f"入力_現行{f(ver.get('selector', ''))}_Gate{f(ver.get('gate', ''))}"
 
 
 def do_inputs(root: Path, run_id: str, formal_root=None):
@@ -209,7 +212,7 @@ def cmd_start(root, a):
     run_id = f"{datetime.datetime.now(JST):%Y%m%d}_{a.run_name}"
     d, n = do_inputs(root, run_id, a.formal_root)
     print(f"\n現行の入力ファイルのコピー: {d}（新規 {n} ファイル）")
-    print(f"抽出結果は {root / 'データ/private/06-STEP4作業/資源確認/出力'} の 候補抽出_… にあります（Claude はそのまま読めます）。")
+    print(f"抽出結果は {root / 'データ/private/05-測定データ/04-観光資源確認/出力'} の 候補抽出_… にあります（Claude はそのまま読めます）。")
     print(f"次: Claude に「{run_id} の抽出を読んで台帳を作って」と伝える。")
     print("手順（D-099）: 台帳案ができたら、stage の前に、選んだ 3 資源とそれ以外の候補の両方を独立監査（実在・所在・番地・根拠）で事前確認し、結果を台帳に反映する。")
 
@@ -218,11 +221,11 @@ def cmd_refs(root, a):
     st = load_state(root, a.run)
     gate_cols, gate = read_csv(Path(st["files"]["gate"]))
     used = set()
-    ledger = root / "データ/private/06-STEP4作業/資源確認/承認台帳_20261114.csv"
+    ledger = root / "データ/private/05-測定データ/04-観光資源確認/承認台帳_20261114.csv"
     if ledger.exists():
         used = {r["approval_ref"] for r in read_csv(ledger)[1]}
-    rows = make_refs(a.muni_id, a.date, gate, used)
-    spec = root / "データ/private/06-STEP4作業/資源確認/追記指定" / f"承認番号_{st['run_name']}.csv"
+    rows = make_refs(a.muni_id, a.date, gate, used, getattr(a, "round_q", None) or "第1回3Q")
+    spec = root / "データ/private/05-測定データ/04-観光資源確認/追記指定" / f"承認番号_{st['run_name']}.csv"
     write_csv_new(spec, REFS_COLS, rows, overwrite_same=True)
     dst = run_dir(root, a.run) / "承認番号.csv"
     if dst.exists() and [[r.get(c, "") for c in REFS_COLS] for r in read_csv(dst)[1]] != rows:
@@ -243,7 +246,7 @@ def cmd_check(root, a):
     gate_cols, gate = read_csv(Path(st["files"]["gate"]))
     ids = [mid_norm(r["municipality_id"]) for r in rows]
     ids = sorted(set(ids))
-    spec = root / "データ/private/06-STEP4作業/資源確認/追記指定" / f"承認番号_{st['run_name']}.csv"
+    spec = root / "データ/private/05-測定データ/04-観光資源確認/追記指定" / f"承認番号_{st['run_name']}.csv"
     dst = run_dir(root, a.run) / "承認番号.csv"
     for p in (spec, dst):
         if not p.exists():
@@ -265,21 +268,56 @@ def cmd_inputs(root, a):
     print(f"現行の入力ファイルのコピー: {d}（新規 {n} ファイル）")
 
 
+def cmd_ready(root, a):
+    """refs → check → stage を 1 回で実行する（準備の一括化）。approve1/approve2 は含まない。"""
+    st = load_state(root, a.run)
+    if st.get("phase") not in ("prepare_done", "stage_failed"):
+        print(f"完了済みです（現在の段階: {st.get('phase')}）。何も実行しませんでした。")
+        return
+    default = root / "データ/private/05-測定データ/04-観光資源確認/追記指定" / f"{st['run_name']}_レビュー台帳.csv"
+    ledger = a.ledger or str(default)
+    if not Path(ledger).exists():
+        raise Stop(f"台帳が見つかりません: {ledger}（--ledger で指定する）")
+    a.ledger = ledger
+    print("== 1/3 refs ==")
+    cmd_refs(root, a)
+    print("\n== 2/3 check ==")
+    cmd_check(root, a)
+    print("\n== 3/3 stage ==")
+    pipe = Path(__file__).resolve().parent / "aiv_free_report_pipeline.py"
+    cmd = [sys.executable, str(pipe)]
+    if a.formal_root:
+        cmd += ["--formal-root", a.formal_root]
+    cmd += ["--repo-root", str(root), "stage", "--run", a.run, "--ledger", ledger]
+    for k in ("candidates", "append_spec", "reorder_spec", "measured"):
+        v = getattr(a, k, None)
+        if v:
+            cmd += ["--" + k.replace("_", "-"), v]
+    p = subprocess.run(cmd, cwd=str(root), capture_output=True, env=dict(__import__("os").environ, PYTHONIOENCODING="utf-8"))
+    print((p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")).strip())
+    if p.returncode != 0:
+        raise Stop("stage が止まりました（上の表示を Claude に貼ってください）。refs・check までは完了しています")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="無償レポート作成の起動・点検")
     ap.add_argument("--repo-root"); ap.add_argument("--formal-root")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("start"); p.add_argument("--run-name", required=True); p.add_argument("--muni", action="append", required=True)
-    p = sub.add_parser("refs"); p.add_argument("--run", required=True); p.add_argument("--muni-id", action="append", required=True); p.add_argument("--date", required=True)
+    p = sub.add_parser("refs"); p.add_argument("--run", required=True); p.add_argument("--muni-id", action="append", required=True); p.add_argument("--date", required=True); p.add_argument("--round-q", help="承認番号の回と四半期。例: 第2回4Q（省略は第1回3Q）")
     p = sub.add_parser("check"); p.add_argument("--run", required=True); p.add_argument("--ledger", required=True)
     sub.add_parser("inputs").add_argument("--run", required=True)
+    p = sub.add_parser("ready"); p.add_argument("--run", required=True); p.add_argument("--muni-id", action="append", required=True); p.add_argument("--date", required=True); p.add_argument("--round-q", help="承認番号の回と四半期。例: 第2回4Q（省略は第1回3Q）")
+    p.add_argument("--ledger")
+    for k in ("candidates", "append-spec", "reorder-spec", "measured"):
+        p.add_argument("--" + k)
     a = ap.parse_args(argv)
     for s in (sys.stdout, sys.stderr):
         try: s.reconfigure(encoding="utf-8")
         except Exception: pass
     root = root_of(a)
     try:
-        {"start": cmd_start, "refs": cmd_refs, "check": cmd_check, "inputs": cmd_inputs}[a.cmd](root, a)
+        {"start": cmd_start, "refs": cmd_refs, "check": cmd_check, "inputs": cmd_inputs, "ready": cmd_ready}[a.cmd](root, a)
     except Stop as e:
         print("STOP:", e, file=sys.stderr); return 3
     return 0

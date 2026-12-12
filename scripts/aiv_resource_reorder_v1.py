@@ -15,7 +15,7 @@
   municipality_id     対象自治体（全行で同一であること）
   asset_id            既存の資産ID。新規は NEW:<正規名>（決定的採番）
   name                RENAME: 新しい正規名 / NEWASSET: 正規名 / ALIAS: 追加する別名
-  slot                SLOT: 1〜（最終状態を全枠指定する）
+  slot                SLOT: 1〜（最終状態を全枠指定する）。すでに枠にある資産は、source_tier と source_record_ids を指定し現行と違うときだけ出典の段階を変える（空なら変えない）
   source_tier         SLOT: APPEARANCE_RANK_1_3 / APA_RESOURCE / APPEARANCE_RANK_4_5
   source_record_ids   SLOT: 根拠の記録ID（新しい枠のとき必須）
   new_resource_type / new_resource_subtype   NEWASSET: 種別（必須）
@@ -70,6 +70,17 @@ def rd(p: Path) -> pd.DataFrame:
 
 def bare(m: str) -> str:
     return m[5:] if m.startswith("MUNI_") else m
+
+
+# 旧形式の自治体ID（共通資産台帳の関係表に残っているもの）と MUNI_ 形式の対応。関係表の照合にだけ使う（台帳は書き換えない）。
+# HKD_M_003 = 小樽市(012033)。根拠: 台帳 v1.1.50 で HKD_M_003 を持つ 5 資産が全て小樽市の名称
+# （小樽市観光エリア・小樽市歴史文化館・小樽市海浜公園・小樽市観光交流センター・小樽運河）、旧 APA 対応表でも小樽市歴史文化館が HKD_M_003（D-146、2026-12-03 社長承認）。
+LEGACY_MUNICIPALITY_ID = {"HKD_M_003": "012033"}
+
+
+def rbare(m: str) -> str:
+    """関係表の自治体IDを MUNI_ 抜きの形にそろえる（旧形式IDは対応表で読み替える）。"""
+    return LEGACY_MUNICIPALITY_ID.get(m, bare(m))
 
 
 def pre(m: str) -> str:
@@ -265,10 +276,12 @@ def main():
         if r["evidence_kind"].strip() not in ("APA_REASON", "APPEARANCE_CANDIDATE"):
             problems.append(f"RELFIX {x.canonical_name}: evidence_kind が不正")
             continue
-        if names is not None and x.canonical_name not in names:
+        # 同じ指定で RENAME する資産は、改名後の名称が測定で確認できていればよい（2026-12-12 承認。旧名が測定に出ない場合）
+        renamed_to = {rr["asset_id"].strip(): rr["name"].strip() for _, rr in spec[spec.op == "RENAME"].iterrows()}
+        if names is not None and x.canonical_name not in names and renamed_to.get(aid, "") not in names:
             problems.append(f"RELFIX {x.canonical_name}: 測定で確認できた固有名詞にない")
             continue
-        cur_r = rel2[(rel2.asset_id == aid) & (rel2.municipality_id.map(bare) == bare(mun)) & (rel2.relation_status == "ACTIVE")]
+        cur_r = rel2[(rel2.asset_id == aid) & (rel2.municipality_id.map(rbare) == bare(mun)) & (rel2.relation_status == "ACTIVE")]
         if len(cur_r) != 1:
             problems.append(f"RELFIX: 対象自治体の有効な関係行が1件でない: {aid} {len(cur_r)}件")
             continue
@@ -380,7 +393,7 @@ def main():
         master2.loc[i, "updated_at"] = now
         diff.append(["master", mun, aid, "notes", x.notes, master2.loc[i, "notes"], f"audit={r['audit_ref']}"])
         diff.append(["master", mun, aid, "updated_at", x.updated_at, now, ""])
-        rr = rel2[(rel2.asset_id == aid) & (rel2.municipality_id.map(bare) == bare(mun)) & (rel2.relation_status == "ACTIVE")]
+        rr = rel2[(rel2.asset_id == aid) & (rel2.municipality_id.map(rbare) == bare(mun)) & (rel2.relation_status == "ACTIVE")]
         if len(rr) != 1:
             problems.append(f"ADDRNOTE: 有効な relation 行が1件でない: {aid} {len(rr)}件")
             continue
@@ -463,7 +476,7 @@ def main():
             if x.asset_status != "ACTIVE" or x.verification_status != "VERIFIED":
                 problems.append(f"SLOT {r['_n']}: ACTIVE/VERIFIED でない: {aid}")
                 continue
-            act = rel2[(rel2.asset_id == aid) & (rel2.municipality_id.map(bare) == bare(mun)) & (rel2.relation_status == "ACTIVE")]
+            act = rel2[(rel2.asset_id == aid) & (rel2.municipality_id.map(rbare) == bare(mun)) & (rel2.relation_status == "ACTIVE")]
             if not (act.relation_type == "SELF_RESOURCE").any():
                 problems.append(f"SLOT {r['_n']}: 対象自治体との有効な SELF_RESOURCE 関係が無い: {aid}")
                 continue
@@ -475,6 +488,19 @@ def main():
             slot_idx = slots2[(slots2.municipality_id == mun) & (slots2.display_slot == str(n))].index[0]
             if len(idx):
                 row = idx.iloc[0].drop(labels=["_n"]).to_dict()
+                # 出典の段階の変更（2026-12-12 承認）: 指定があり、現行と違うときだけ。source_record_ids が必要。指定が空なら従来どおり変えない
+                new_tier = r["source_tier"].strip()
+                if new_tier and new_tier != row["source_tier"]:
+                    if new_tier not in TIERS:
+                        problems.append(f"SLOT {n}: source_tier が不正: {new_tier}")
+                        continue
+                    if not r["source_record_ids"].strip():
+                        problems.append(f"SLOT {n}: 出典の段階を変えるには source_record_ids が必要: {aid}")
+                        continue
+                    row.update(source_tier=new_tier, source_namespace="apa.reason" if new_tier == "APA_RESOURCE" else "appearance.candidate",
+                               source_record_id=r["source_record_ids"].strip(),
+                               apa_source_information="APA_REASON_EVIDENCE_REVIEW" if new_tier == "APA_RESOURCE" else "",
+                               promotion_reason="MEASUREMENT_BACKED_REORDER")
             else:
                 if r["source_tier"].strip() not in TIERS:
                     problems.append(f"SLOT {n}: 新しく枠に入れる資産は source_tier の指定が必要: {aid}")
@@ -552,7 +578,7 @@ def main():
     chk["alias_old_rows_identical"] = bool(alias2.iloc[: len(alias)].equals(alias))
     rcols = [c for c in rel.columns if c not in ("notes", "updated_at")]
     rold = rel2.iloc[: len(rel)]
-    fixrow = rold.asset_id.isin(relfix_assets) & (rold.municipality_id.map(bare) == bare(mun))   # RELFIX の旧行（状態と notes だけ変わってよい）
+    fixrow = rold.asset_id.isin(relfix_assets) & (rold.municipality_id.map(rbare) == bare(mun))   # RELFIX の旧行（状態と notes だけ変わってよい）
     rcols_fix = [c for c in rcols if c != "relation_status"]
     chk["relation_old_rows_identical"] = bool(rold.loc[~fixrow, rcols].equals(rel.loc[~fixrow, rcols])
                                               and rold.loc[fixrow, rcols_fix].equals(rel.loc[fixrow, rcols_fix])
