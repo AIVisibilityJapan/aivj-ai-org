@@ -35,6 +35,9 @@ EVAL_JA = {"hot_spring": "温泉", "gourmet": "グルメ", "nature": "自然景�
 CAT_DISPLAY = {"海・マリンレジャー": "海・川・湖のウォーターアクティビティ"}
 COND_DATE = "2026年9月1日～9月30日"  # 既定（第 1 回）。--cond-date で差し替え
 NEXT_DATE = "2027年1月"  # 既定（第 1 回）。--next-date で差し替え
+LEAD_UP_EMU = 45000
+RATE_VALUE_TOP_EMU, RATE_VALUE_HEIGHT_EMU = 4335000, 395000  # 出現率の値が縦 2 行（上位3位以内／(上位7位以内)）になる分の枠。文字の大きさは変えない
+LEAD_K7, LEAD_K3_K7 = "上位7件への登場割合", "上位3件（括弧内は上位7件）への登場割合"  # 1 ページ目の説明文（--rates-k3 のとき差し替え）
 RATE_LABEL_TOP_EMU, RATE_NOTE_TOP_EMU, RATE_NOTE_HEIGHT_EMU = 4335000, 4495000, 195000
 RATE_NOTE_K3_K7 = "AI回答への上位3位以内の登場割合\n(　)は上位7位以内の登場割合"  # --rates-k3 を使うときの「出現率」の注記
 
@@ -101,7 +104,7 @@ class Data:
         ex = latest(res, "追加値_*")
         self.rates = pd.read_csv(rates_overall or ex / "01_rates_overall.csv", encoding="utf-8-sig")
         self.neg = pd.read_csv(ex / "02_negative.csv", encoding="utf-8-sig")
-        # rates_k3 を指定すると、出現率 3 つを「上位3位以内(上位7位以内)」の併記にする（第 2 回用。--rates-overall が上位7位以内）
+        # rates_k3 を指定すると、出現率 3 つを「上位3位以内」と「(上位7位以内)」の 2 行の併記にする（第 2 回用。--rates-overall が上位7位以内）
         self.rates_k3 = pd.read_csv(rates_k3, encoding="utf-8-sig") if rates_k3 else None
         slots = slots_file or latest(work / "入力", "diagnostic_selector_v1_5_51_formal_slots_*.csv")
         self.slots = pd.read_csv(slots, encoding="utf-8-sig", dtype=str).fillna("")
@@ -132,7 +135,7 @@ class Data:
         rate = [f"{ov[s]:.1%}" if (s != "region_block" or not no_block) else "―" for s in ("national", "region_block", "prefecture")]
         if self.rates_k3 is not None:  # 上位3位以内の割合(上位7位以内の割合)
             ov3 = self.rates_k3[(self.rates_k3.municipality_id == mid) & (self.rates_k3.metric_type == "overall_scope_rate")].set_index("scope").appearance_rate
-            rate = [f"{ov3[s]:.1%}({ov[s]:.1%})" if (s != "region_block" or not no_block) else "―" for s in ("national", "region_block", "prefecture")]
+            rate = [f"{ov3[s]:.1%}\n({ov[s]:.1%})" if (s != "region_block" or not no_block) else "―" for s in ("national", "region_block", "prefecture")]
         # 強み・弱み
         g = self.cat[(self.cat.municipality_id == mid) & (self.cat.scope == "all_scopes")].set_index("category_name").appearance_rate
         r = {c: g[c] for c in self.order}
@@ -261,6 +264,8 @@ def build(template: Path, v: dict, issue: str, out: Path, cond_date: str | None 
         for sh in s.shapes:
             if sh.has_text_frame and sh.name in t:
                 set_text(sh, t[sh.name])
+                if sh.name.startswith("SCORE_RATE_") and "\n" in t[sh.name]:
+                    sh.top, sh.height = RATE_VALUE_TOP_EMU, RATE_VALUE_HEIGHT_EMU
                 if sh.name == "SCORE_R1_NOTE" and "\n" in t[sh.name]:
                     # 注記が 2 行になる分、「出現率」の行（4,325,557〜4,736,390 EMU）に収まるよう、見出しを少し上げて注記の枠を伸ばす。文字の大きさは変えない
                     sh.top, sh.height = RATE_NOTE_TOP_EMU, RATE_NOTE_HEIGHT_EMU
@@ -269,6 +274,19 @@ def build(template: Path, v: dict, issue: str, out: Path, cond_date: str | None 
                             lab.top = RATE_LABEL_TOP_EMU
                 if sh.name in ("HIGH_VALUE", "LOW_VALUE"):
                     wrap_value_box(sh, t[sh.name])
+    if v.get("k3"):  # 括弧の外が上位3位以内になるので、1 ページ目の説明文も合わせる（文字の大きさ・書式は変えない）
+        n_fix = 0
+        for s in prs.slides:
+            for sh in s.shapes:
+                if sh.has_text_frame and sh.name == "LEAD_1":
+                    for para in sh.text_frame.paragraphs:
+                        for r in para.runs:
+                            if LEAD_K7 in r.text:
+                                r.text = r.text.replace(LEAD_K7, LEAD_K3_K7)
+                                n_fix += 1
+                    sh.top = sh.top - LEAD_UP_EMU  # 説明文が 3 行になるので、直下の表との間隔を保つために少し上げる
+        if n_fix != 1:
+            raise RuntimeError(f"1 ページ目の説明文（{LEAD_K7}）が 1 か所で見つかりません: {n_fix}")
     for s in prs.slides:
         widen_cond_date(s)
     strip_template_metadata(prs)
